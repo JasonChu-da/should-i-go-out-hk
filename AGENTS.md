@@ -92,6 +92,14 @@ These documents are the source of truth.
 
 \- Stale or unavailable data must never silently influence the score.
 
+\- The six `public/weather/scenes/{day,dusk,night}/neutral-{mobile,desktop}.webp`
+
+&#x20; files are protected development assets. Never delete, rename, replace,
+
+&#x20; optimize, regenerate or otherwise modify them. Their absence from production
+
+&#x20; runtime requests does not make them dead or removable assets.
+
 
 
 \## Technical expectations

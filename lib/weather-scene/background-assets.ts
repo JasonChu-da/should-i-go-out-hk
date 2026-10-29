@@ -22,5 +22,6 @@ export function weatherBackgroundAsset(
   scene: WeatherSceneName,
   layout: WeatherBackgroundLayout,
 ): string {
-  return `/weather/scenes/${period}/${scene}-${layout}.webp`;
+  const assetScene = scene === "neutral" ? "clear" : scene;
+  return `/weather/scenes/${period}/${assetScene}-${layout}.webp`;
 }

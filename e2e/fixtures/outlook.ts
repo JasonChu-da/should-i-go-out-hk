@@ -4,6 +4,10 @@ import type {
   SourceId,
   SourceMeta,
 } from "../../lib/domain/outlook";
+import {
+  API_ENDPOINTS,
+  HKO_RAINFALL_NOWCAST_SOURCE_PAGE,
+} from "../../lib/api/endpoints";
 import type { LocationId } from "../../lib/location/districts";
 
 const GENERATED_AT = "2026-07-27T06:00:00.000Z";
@@ -23,6 +27,14 @@ const SOURCE_LABELS: Record<SourceId, string> = {
   forecast: "香港天文台本港天氣預報",
   aqhi: "環境保護署空氣質素健康指數",
   rainfallNowcast: "香港天文台兩小時降雨臨近預報",
+};
+
+const SOURCE_URLS: Record<SourceId, string> = {
+  weather: API_ENDPOINTS.weather,
+  warnings: API_ENDPOINTS.warnings,
+  forecast: API_ENDPOINTS.forecast,
+  aqhi: API_ENDPOINTS.aqhi,
+  rainfallNowcast: HKO_RAINFALL_NOWCAST_SOURCE_PAGE,
 };
 
 function metric<T>(
@@ -45,7 +57,7 @@ function source(id: SourceId): SourceMeta {
   return {
     id,
     label: SOURCE_LABELS[id],
-    url: `https://example.invalid/${id}`,
+    url: SOURCE_URLS[id],
     status: "ok",
     retrievedAt: GENERATED_AT,
     publishedAt: PUBLISHED_AT,

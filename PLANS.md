@@ -1,8 +1,47 @@
 # 「香港現在適合出門嗎？」MVP 實作計劃
 
-更新日期：2026-08-20
+更新日期：2026-10-30
 
 狀態標記：`[x]` 已完成並驗證、`[ ]` 尚未完成。只有通過該階段的驗證，才會標記完成。
+
+## 2026-08-20：全專案代碼健康審計與技術債治理（二次複核）
+
+### 修改前問題清單
+
+- **P0：沒有發現。** 未修改基線的 lint、typecheck、額外 TypeScript unused 檢查、442／442 unit tests、coverage、production build、兩種 `npm audit` 及完整 dependency tree 均通過；2026-08-20 直接請求五個官方來源亦全為 HTTP 200，四個 JSON root shape 與 CSDI ZIP signature／Content-Type 符合既有契約。
+- **P1：沒有發現。** 曾按 reducer 靜態形狀懷疑快速連續場景切換會丟失 fallback；但以 production build、阻塞 rain／storm 圖片並等待 reducer 完成的 Chromium 測試證實，地區切換會先由 `loadOutlook` 清除舊 payload 並經過 semantic `neutral`，現有 production call path 不會直接形成該交錯。此候選已撤回，不加入 speculative state 或測試。
+- **P2：browser-facing payload boundary 沒有驗證 source metadata 的跨欄一致性。** 證據：`lib/validation/outlook.ts` 會分別接受五個 nested source 與頂層 `sources`，但不要求副本相同、不重算 overall status，亦接受任意 source URL 及非 ISO 的 normalized timestamp；`OutlookApp`、`SourceDetails`、warning scoring 分別讀取這些不同副本，因此 contract drift 可產生互相矛盾的 partial banner、警告可信度、來源狀態與外部連結。live aggregate 目前建立一致資料，故風險受 server path 緩解。最小修復是在既有 boundary 驗證官方固定 URL、normalized ISO 時間、nested／listed source 相等及 `classifyOverallStatus` 結果；不改 server payload。風險是先前錯誤但被接受的 internal payload 會改進入既有 retry state。
+- **P3 候選撤回：六張 neutral WebP 是刻意保留的開發資產。** Production runtime 目前把 semantic `neutral` 映射至同時段 `clear`，不代表 `public/weather/scenes/{day,dusk,night}/neutral-{mobile,desktop}.webp` 是死資產。使用者已明確指定這六張圖只供開發使用且不可改動；不得刪除、改名、替換、最佳化、重新生成或以「runtime 未請求」為理由處理它們。
+- **P3：未使用 local／parameter 檢查尚未成為持續型別閘門。** 額外 `tsc --noUnusedLocals --noUnusedParameters` 通過，但 `tsconfig.json` 未啟用兩項旗標。最小修復是直接啟用既有 TypeScript 原生規則，不新增 lint plugin。風險是日後刻意保留但未使用的 local 會需要刪除或明確設計，而非靜默累積。
+
+### 執行計劃
+
+- [x] 先加入 source contract 與 neutral asset mapping regression，證實舊實作為 5 failed／13 passed；以 production Chromium 實測排除背景 race 假設
+- [x] 在既有 browser trust boundary 修正 P2 source contract，不新增 dependency、不改 UI／評分／public API
+- [x] 集中 neutral → clear 映射、啟用 TypeScript 原生 unused 閘門，更新資產規格及重要技術決策
+- [x] 保留六張 development-only neutral WebP，並在 `AGENTS.md`、資產規格及決策文件記錄不可改動的保護規則
+- [x] 執行 lint、typecheck、完整 unit、coverage、production build、Chromium／WebKit E2E、production PWA E2E、audit、dependency tree 及 diff check
+- [ ] 修改後 production route 再次出站的 live smoke；managed approval reviewer 因同一用量限制拒絕額外權限。修改前五個官方 endpoint live shape 已驗證，本項不冒充 PASS
+- [x] 複核最終 diff，記錄保留技術債、外部限制及建議下一步
+
+### 本輪驗證結果
+
+- 舊實作 regression：`tests/outlook-payload-validation.test.ts` 的 overall status、nested／listed source、官方 URL、normalized timestamp 四項及資產映射一項，共 5 failed／13 passed；修正後目標 18／18 通過
+- `npm run lint -- --no-cache`、`npm run typecheck`、`npm run build`：PASS；`tsconfig.json` 已讓一般 typecheck 持續包含 `noUnusedLocals`／`noUnusedParameters`
+- `npm test`：21 files、446／446；`npm run test:coverage`：446／446，statements 91.73%、branches 86.48%、functions 92.69%、lines 94.46%，全部高於門檻
+- `npm run test:e2e`：借用既有同專案 `localhost:3000` dev server，Chromium／WebKit 58／58 PASS；沒有停止或修改該 process
+- `npm run test:e2e:pwa`：production Chromium 10／10 PASS；3200／3201 測試 ports 已釋放
+- `npm audit --json`、`npm audit --omit=dev --json`：0 vulnerabilities；`npm ls --all`／`npm ls --depth=0` 完整；lockfile v3 的 484 package entries 沒有缺 integrity 或非 npm registry resolved URL
+- `npm outdated --long` 按 npm 慣例以 exit 1 列出可選更新；本輪沒有修改 dependency manifest／lockfile
+- 2026-08-20 修改前直接 live GET：HKO weather／warnings／forecast、EPD AQHI 及 CSDI nowcast ZIP 均 HTTP 200；JSON root keys／AQHI 18 rows 及 ZIP `application/zip`、18,026 bytes、`PK\x03\x04` signature 符合契約
+- `git diff --check` PASS；3100、3102、3200、3201 沒有殘留 listener。使用者既有 3000 dev server 保持運作
+
+### 已確認保留、不在本輪猜測性處理
+
+- **P2：nowcast 空間覆蓋完整性門檻。** 單次 live 樣本不足以訂出不誤拒官方網格的穩定距離／格點數門檻；等待多期樣本。
+- **P2：CSS cascade 與 client orchestration 集中。** `app/globals.css` 與 `OutlookApp` 責任較大，但現有 seam、race 及跨瀏覽器測試清楚；本輪大拆只會搬移複雜度。
+- **P2：CSP Report-Only 與 CI dependency audit gate。** enforcing CSP 需要真實部署 violation 證據；audit gate 需先定 severity／advisory outage policy。兩者已有文件化取捨，沒有本輪可直接利用的漏洞證據。
+- **P3：非安全性 dependency 更新及正式部署／實機驗收。** 與 correctness 修復隔離；本機 Chromium／WebKit／axe 不能取代 Vercel、iPhone Safari、Android Chrome 及真實螢幕閱讀器。
 
 ## 2026-08-20：地區膠囊展開時標題列跳動修正
 
@@ -587,3 +626,10 @@
 - [x] 刪除未使用的 `getFailureMessage` export，把 publication-time 純邏輯移出 client component
 - [x] 確認未修改 CSP、security headers、API、評分、ZIP parser、dependencies 或視覺設計
 - [x] 通過 lint、typecheck、430 項 unit／coverage、build、52 項一般 E2E、10 項 PWA E2E、audit、computed-style A/B 及 diff check
+
+## 2026-10-30：Stop That Shit 審查修正
+
+- [x] 收窄 metadata 比對，只放寬展示名稱與 issues 文字／排序，保留時間、狀態及 issues 數量一致性。
+- [x] 補充接受展示差異、拒絕數量與時間矛盾的回歸測試，修正 D-046 的截斷回應論據。
+- [x] 通過 npm run lint、完整 450 項單元測試、production build（含 TypeScript）及 git diff --check。提交由 Git 歷史記錄。
+- 本輪受限環境的暫存檔／代理權限問題以核准的執行環境解決；四個官方 JSON API 已取得回應，weather／forecast 為物件、warnings 為空物件、AQHI 為陣列，沒有修改上游 API 契約。未重跑瀏覽器 E2E 或部署驗證。

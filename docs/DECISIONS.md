@@ -320,6 +320,10 @@ WeatherScene 不再把天氣圖示、過去一小時雨量、warning snapshot �
 
 理由：使用者開站首屏需要符合香港當刻時段的海港視覺；沿用既有 clear 資產及 `picture` responsive 選圖即可完成，並以 dynamic SSR 保持首次 HTML 與 hydration 一致。接受首頁失去完全靜態輸出，換取準確的首次背景及避免 neutral 圖片重複下載。
 
+所有 caller 統一由 `weatherBackgroundAsset` 執行此映射；21 種 semantic period／scene 狀態因此解析成 36 個實體 responsive 路徑，而不是 42 個。這避免新 caller 繞過 D-041 再請求已無獨立視覺語義的 `neutral-*.webp`。
+
+六張 `public/weather/scenes/{day,dusk,night}/neutral-{mobile,desktop}.webp` 仍刻意保留作開發用途，屬不可改動的受保護資產。Production runtime 不請求它們不等於它們是死資產；不得刪除、改名、替換、最佳化、重新生成或以其他方式修改。
+
 ## D-042：氣象數值採保守合理範圍並按欄位降級
 
 `/api/outlook` 內會進入 UI 或評分的連續氣象數值採 inclusive 範圍：過去一小時雨量 0–500 mm、每段半小時 nowcast 雨量 0–250 mm、氣溫 -10–60°C、相對濕度 0–100%、UV 指數 0–50、內部 AQHI 1–11（11 只代表官方 `10+`）。香港天文台總部歷史氣溫約為 0.0–36.6°C，而區域站曾錄得 39.0°C；區域一小時雨量紀錄為 211.5 mm。因此氣溫及雨量界線保留明顯安全空間，不會排除可合理預見的本地極端天氣。濕度使用百分比物理界線；天文台把 UV 11 或以上均列為極高風險，50 是只排除明顯損壞資料的寬鬆上限；AQHI 官方格式只容許 1–10 及 `10+`。
@@ -349,3 +353,11 @@ AQHI parser 除了分別驗證數值格式與五個官方健康風險字眼，�
 Warning summary 的根層 key 是上游動態 warning family，production parser 不保留供 fixture 使用的 key prefix，也不靜默略過 `$` 開頭項目。Live fixture 的 provenance 統一存放於既有 `tests/fixtures/_metadata.json`；payload fixture 只保留官方回應形狀。
 
 理由：若 production parser 為測試資料保留 `$metadata` 特例，未來任何同 prefix 的有效 warning family 都會被當成測試欄位而無 issue 消失，並令 warning snapshot 錯誤保持完整。把 metadata 移回既有 out-of-band registry 可同時刪除重複資料與整個 runtime bypass。
+
+## D-046：Browser source metadata 必須是同一份可重算的官方契約
+
+Browser-facing `/api/outlook` boundary 除了驗證五個 source id 各出現一次，亦要求各 nested source 與頂層 `sources` 的 id、URL、狀態、時間及 issues 數量一致；來源名稱與 issues 文字／排列可以不同、overall status 可由頂層來源重新計算、外部連結精確等於程式內既有官方來源常數，並要求 normalized metric／warning／source 時間為標準 ISO timestamp。上游 raw timestamp 仍原樣保留，不強迫不同官方格式一致。
+
+理由：partial banner、警告可信度、資料卡及來源 disclosure 會讀取不同副本；若只分別驗證 shape，日後 server contract drift 產生的合法 JSON 可令同一 payload 同時聲稱來源可用與不可用，甚至把任意網址放進可點擊的官方來源名稱。Live aggregate 本來已輸出同一組 metadata；在既有 trust boundary 比對不改正常 API 或 UI，只把矛盾 payload 導向既有 retry state。
+
+補充：截斷而無效的 JSON 已由 JSON parsing 攔截，缺欄由 shape validation 處理，跨欄比對針對的是合法 JSON 的語義矛盾。rawPublishedAt 參與警告發布／確認時間判斷，issues 數量影響整體狀態與來源摘要，故保留比對；純展示名稱與問題文字或排序差異不應令整份資料不可用。

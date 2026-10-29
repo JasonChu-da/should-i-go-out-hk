@@ -19,6 +19,7 @@
 - [x] 本機 production route 於 2026-08-12 即時取得 HKO local forecast 及環保署 AQHI；正式 HTTPS 部署仍另列待驗。
 - [x] 本機 production route 於 2026-08-12 即時取得 HKO CSDI gridded rainfall nowcast ZIP，五來源 metadata 均通過 runtime 驗證；正式 HTTPS 部署仍另列待驗。
 - [x] 外部 API 及 browser payload 均有 runtime validation（`tests/parsers.test.ts`、`tests/outlook-payload-validation.test.ts`）。
+- [x] Browser payload 的五個官方 URL、normalized ISO 時間、nested／listed source 的識別、狀態、時間、issues 數量與可重算 overall status 必須一致（展示名稱及 issues 文字／排序可不同）；矛盾或任意外部連結會進入既有 retry state。
 - [x] AQHI 數值與官方健康風險級別必須配對；互相矛盾的站點列會逐列排除，browser route contract 亦會拒絕矛盾或殘留 label，不會讓評分數值與 UI 文字衝突（`tests/parsers.test.ts`、`tests/outlook-payload-validation.test.ts`）。
 - [x] Missing optional fields 不會令應用崩潰（parser／normalization tests）。
 - [x] UI 顯示來源發布時間及本站擷取時間（UI／E2E tests）。

@@ -10,7 +10,7 @@ import {
 } from "@/lib/weather-scene/background-assets";
 
 describe("weather background assets", () => {
-  it("maps all 21 states to 42 unique existing files", () => {
+  it("maps 21 semantic states to 36 existing files and reuses clear for neutral", () => {
     const paths = WEATHER_PERIODS.flatMap((period) =>
       WEATHER_SCENES.flatMap((scene) =>
         WEATHER_LAYOUTS.map((layout) =>
@@ -20,7 +20,14 @@ describe("weather background assets", () => {
     );
 
     expect(paths).toHaveLength(42);
-    expect(new Set(paths).size).toBe(42);
+    expect(new Set(paths).size).toBe(36);
+    for (const period of WEATHER_PERIODS) {
+      for (const layout of WEATHER_LAYOUTS) {
+        expect(weatherBackgroundAsset(period, "neutral", layout)).toBe(
+          weatherBackgroundAsset(period, "clear", layout),
+        );
+      }
+    }
     for (const assetPath of paths) {
       expect(existsSync(join(process.cwd(), "public", assetPath))).toBe(true);
     }

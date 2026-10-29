@@ -3,11 +3,17 @@ import type {
   NormalizedWarning,
   OutlookPayload,
   RainfallNowcastValue,
+  SourceId,
   SourceMeta,
 } from "@/lib/domain/outlook";
+import {
+  API_ENDPOINTS,
+  HKO_RAINFALL_NOWCAST_SOURCE_PAGE,
+} from "@/lib/api/endpoints";
 import { RAINFALL_NOWCAST_SIGNAL_MM } from "@/lib/domain/outlook";
 import { OUTLOOK_NUMERIC_RANGES } from "@/lib/domain/outlook";
 import { LOCATIONS } from "@/lib/location/districts";
+import { classifyOverallStatus } from "@/lib/outlook/status";
 import { expectedHealthRisk } from "@/lib/validation/aqhi";
 import { isRecord } from "@/lib/validation/common";
 
@@ -29,6 +35,13 @@ const EXPECTED_SOURCE_IDS = [
 ] as const;
 const SOURCE_IDS = new Set<string>(EXPECTED_SOURCE_IDS);
 const LOCATION_IDS = new Set(LOCATIONS.map((location) => location.id));
+const EXPECTED_SOURCE_URLS = {
+  weather: API_ENDPOINTS.weather,
+  warnings: API_ENDPOINTS.warnings,
+  forecast: API_ENDPOINTS.forecast,
+  aqhi: API_ENDPOINTS.aqhi,
+  rainfallNowcast: HKO_RAINFALL_NOWCAST_SOURCE_PAGE,
+} as const satisfies Record<SourceId, string>;
 
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
@@ -43,6 +56,12 @@ const isIsoTimestamp = (value: unknown): value is string => {
     Number.isFinite(date.getTime()) && date.toISOString() === value
   );
 };
+
+const isNullableIsoTimestamp = (value: unknown): value is string | null =>
+  value === null || isIsoTimestamp(value);
+
+const isSourceId = (value: unknown): value is SourceId =>
+  typeof value === "string" && SOURCE_IDS.has(value);
 
 function isMetric<T>(
   value: unknown,
@@ -60,24 +79,22 @@ function isMetric<T>(
     (!hasValue || isValue(value.value)) &&
     typeof value.label === "string" &&
     isNullableString(value.place) &&
-    isNullableString(value.publishedAt) &&
+    isNullableIsoTimestamp(value.publishedAt) &&
     isNullableString(value.rawPublishedAt) &&
     typeof value.message === "string"
   );
 }
 
 function isSourceMeta(value: unknown): value is SourceMeta {
-  if (!isRecord(value)) return false;
+  if (!isRecord(value) || !isSourceId(value.id)) return false;
 
   return (
-    typeof value.id === "string" &&
-    SOURCE_IDS.has(value.id) &&
     typeof value.label === "string" &&
-    typeof value.url === "string" &&
+    value.url === EXPECTED_SOURCE_URLS[value.id] &&
     typeof value.status === "string" &&
     SOURCE_STATUSES.has(value.status) &&
-    typeof value.retrievedAt === "string" &&
-    isNullableString(value.publishedAt) &&
+    isIsoTimestamp(value.retrievedAt) &&
+    isNullableIsoTimestamp(value.publishedAt) &&
     isNullableString(value.rawPublishedAt) &&
     isStringArray(value.issues)
   );
@@ -92,9 +109,21 @@ function isWarning(value: unknown): value is NormalizedWarning {
     typeof value.name === "string" &&
     typeof value.actionCode === "string" &&
     isNullableString(value.type) &&
-    isNullableString(value.issueTime) &&
-    isNullableString(value.updateTime) &&
-    isNullableString(value.expireTime)
+    isNullableIsoTimestamp(value.issueTime) &&
+    isNullableIsoTimestamp(value.updateTime) &&
+    isNullableIsoTimestamp(value.expireTime)
+  );
+}
+
+function sameSourceMeta(left: SourceMeta, right: SourceMeta): boolean {
+  return (
+    left.id === right.id &&
+    left.url === right.url &&
+    left.status === right.status &&
+    left.retrievedAt === right.retrievedAt &&
+    left.publishedAt === right.publishedAt &&
+    left.rawPublishedAt === right.rawPublishedAt &&
+    left.issues.length === right.issues.length
   );
 }
 
@@ -239,7 +268,8 @@ export function isOutlookPayload(value: unknown): value is OutlookPayload {
   if (!isRecord(value)) return false;
 
   if (
-    !["ok", "partial", "error"].includes(String(value.status)) ||
+    typeof value.status !== "string" ||
+    !["ok", "partial", "error"].includes(value.status) ||
     !isIsoTimestamp(value.generatedAt) ||
     !isRecord(value.location) ||
     typeof value.location.id !== "string" ||
@@ -263,11 +293,22 @@ export function isOutlookPayload(value: unknown): value is OutlookPayload {
   const rainfallNowcast = value.rainfallNowcast;
   const generatedAt = value.generatedAt as string;
   const sources = value.sources;
-  const actualSourceIds = Array.isArray(sources)
-    ? new Set(sources.map((source) => (isRecord(source) ? source.id : null)))
-    : new Set<unknown>();
+  if (
+    !Array.isArray(sources) ||
+    sources.length !== EXPECTED_SOURCE_IDS.length ||
+    !sources.every(isSourceMeta)
+  ) {
+    return false;
+  }
+  const sourceById = new Map(sources.map((source) => [source.id, source]));
+  if (
+    sourceById.size !== EXPECTED_SOURCE_IDS.length ||
+    !EXPECTED_SOURCE_IDS.every((id) => sourceById.has(id))
+  ) {
+    return false;
+  }
 
-  return (
+  if (!(
     isMetric(
       weather.conditionIcons,
       (candidate): candidate is number[] =>
@@ -333,11 +374,23 @@ export function isOutlookPayload(value: unknown): value is OutlookPayload {
     rainfallNowcast.source.id === "rainfallNowcast" &&
     isRecord(rainfallNowcast.forecast) &&
     rainfallNowcast.source.publishedAt ===
-      rainfallNowcast.forecast.publishedAt &&
-    Array.isArray(sources) &&
-    sources.length === EXPECTED_SOURCE_IDS.length &&
-    sources.every(isSourceMeta) &&
-    actualSourceIds.size === EXPECTED_SOURCE_IDS.length &&
-    EXPECTED_SOURCE_IDS.every((id) => actualSourceIds.has(id))
+      rainfallNowcast.forecast.publishedAt
+  )) {
+    return false;
+  }
+
+  const nestedSources = [
+    weather.source,
+    warnings.source,
+    forecast.source,
+    aqhi.source,
+    rainfallNowcast.source,
+  ];
+  return (
+    value.status === classifyOverallStatus(sources) &&
+    nestedSources.every((source) => {
+      const listed = sourceById.get(source.id);
+      return listed !== undefined && sameSourceMeta(source, listed);
+    })
   );
 }

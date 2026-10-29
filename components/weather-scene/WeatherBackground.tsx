@@ -67,9 +67,8 @@ function BackgroundLayer({
   onError?: () => void;
   onLoad?: () => void;
 }) {
-  const assetScene = scene.scene === "neutral" ? "clear" : scene.scene;
-  const mobile = weatherBackgroundAsset(scene.period, assetScene, "mobile");
-  const desktop = weatherBackgroundAsset(scene.period, assetScene, "desktop");
+  const mobile = weatherBackgroundAsset(scene.period, scene.scene, "mobile");
+  const desktop = weatherBackgroundAsset(scene.period, scene.scene, "desktop");
   const imageRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {

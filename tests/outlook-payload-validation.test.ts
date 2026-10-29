@@ -165,6 +165,124 @@ describe("browser outlook payload boundary", () => {
     ).toBe(false);
   });
 
+  it("rejects an overall status that contradicts the listed sources", () => {
+    expect(isOutlookPayload({ ...payload, status: "partial" })).toBe(false);
+  });
+
+  it("requires listed and nested source metadata to match", () => {
+    expect(
+      isOutlookPayload({
+        ...payload,
+        weather: {
+          ...payload.weather,
+          source: {
+            ...payload.weather.source,
+            status: "unavailable",
+            issues: ["測試中的來源矛盾。"],
+          },
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("accepts presentation differences while preserving issue counts", () => {
+    const listed = { ...payload.weather.source, issues: ["欄位甲", "欄位乙"] };
+    const candidate = {
+      ...payload,
+      status: "partial",
+      sources: payload.sources.map((source) => source.id === "weather" ? listed : source),
+      weather: {
+        ...payload.weather,
+        source: { ...listed, label: "天氣來源", issues: ["欄位乙說明", "欄位甲說明"] },
+      },
+    };
+    expect(isOutlookPayload(candidate)).toBe(true);
+    expect(isOutlookPayload({
+      ...candidate,
+      weather: { ...candidate.weather, source: { ...listed, issues: [] } },
+    })).toBe(false);
+  });
+
+  it.each(["retrievedAt", "publishedAt", "rawPublishedAt"] as const)(
+    "rejects conflicting source %s",
+    (field) => {
+      expect(isOutlookPayload({
+        ...payload,
+        weather: {
+          ...payload.weather,
+          source: { ...payload.weather.source, [field]: "2026-07-26T00:00:00.000Z" },
+        },
+      })).toBe(false);
+    },
+  );
+
+  it("accepts only the five official source URLs", () => {
+    const source = {
+      ...payload.weather.source,
+      url: "https://example.invalid/weather",
+    };
+
+    expect(
+      isOutlookPayload({
+        ...payload,
+        weather: { ...payload.weather, source },
+        sources: payload.sources.map((item) =>
+          item.id === "weather" ? source : item,
+        ),
+      }),
+    ).toBe(false);
+  });
+
+  it("requires normalized metric, warning and source timestamps to be ISO", () => {
+    expect(
+      isOutlookPayload({
+        ...payload,
+        weather: {
+          ...payload.weather,
+          rainfallMm: {
+            ...payload.weather.rainfallMm,
+            publishedAt: "July 27, 2026",
+          },
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      isOutlookPayload({
+        ...payload,
+        warnings: {
+          ...payload.warnings,
+          items: [
+            {
+              family: "WTS",
+              code: "WTS",
+              name: "雷暴警告",
+              actionCode: "ISSUE",
+              type: null,
+              issueTime: "July 27, 2026",
+              updateTime: null,
+              expireTime: null,
+            },
+          ],
+        },
+      }),
+    ).toBe(false);
+
+    const source = {
+      ...payload.weather.source,
+      retrievedAt: "July 27, 2026",
+    };
+    expect(
+      isOutlookPayload({
+        ...payload,
+        weather: { ...payload.weather, source },
+        sources: payload.sources.map((item) =>
+          item.id === "weather" ? source : item,
+        ),
+      }),
+    ).toBe(false);
+  });
+
   it("requires nowcast status, value and source timestamps to agree", () => {
     expect(
       isOutlookPayload({

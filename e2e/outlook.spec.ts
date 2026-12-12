@@ -359,6 +359,33 @@ test("載入時沒有舊結果，能預選晾衣", async ({ page }) => {
   await expect(page.locator(".kit")).toHaveAccessibleName(/潮濕/);
 });
 
+test("切換活動時提示列顯隱不移動燈框與時間", async ({ page }) => {
+  await mockOutlookApi(page, id => {
+    const data = buildOutlookFixture(id);
+    data.weather.temperatureC.value = 20;
+    data.weather.uvIndex.value = 2;
+    data.weather.humidityPercent.value = 95;
+    data.aqhi.aqhi.value = { value: 4, display: "4" };
+    data.aqhi.healthRisk = "Moderate";
+    return data;
+  });
+  await page.setViewportSize({ width: 400, height: 820 });
+  await page.goto("/");
+  await expect(page.locator(".signal")).toBeVisible();
+  await expect(page.locator(".kit")).toHaveCount(0);
+  for (const [width, height] of [[400, 820], [320, 568], [1280, 900]]) {
+    await page.setViewportSize({ width, height });
+    const bounds = () => page.locator(".signal, .conditions, .modes").evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    const initial = await bounds();
+    for (const index of [1, 2, 0]) {
+      await page.locator(".modes button").nth(index).click();
+      await expect(page.locator(".kit")).toHaveCount(index === 0 ? 0 : 1);
+      expect(await bounds()).toEqual(initial);
+    }
+  }
+});
+
 test("改活動不重新下載，信號與分數跟隨所選活動", async ({ page }) => {
   const requests = await openSuccessfulHomepage(page);
   const count = requests.length;

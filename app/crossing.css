@@ -214,10 +214,18 @@ button svg { width: 24px; height: 24px; flex: none }
 .conditions svg { width: 21px }
 :is([data-period="night"], [data-scene="storm"]) .conditions { background: #102c46ce }
 .notice { background: #592612; color: #fff7d6; gap: .6rem; border-radius: 1rem; padding: .5rem 1rem; font-size: .92rem }
-.deck { min-height: 9rem; align-content: end; display: grid; justify-items: center; gap: clamp(.85rem, 2.5vh, 2rem) }
-.kit { color: white; background-color: #06273852; gap: 1.6rem; padding: .9rem 1.6rem }
+/* Reserve the kit row even when an activity needs no equipment. */
+.deck {
+  display: grid;
+  grid-template-rows: max(46px, 3.675rem) auto;
+  min-height: 9rem;
+  align-content: end;
+  justify-items: center;
+  gap: clamp(.85rem, 2.5vh, 2rem);
+}
+.kit { color: white; background-color: #06273852; gap: 1.6rem; padding-inline: 1.6rem }
 .kit svg { width: 28px; height: 28px }
-.modes { display: flex; padding: 5px; gap: 4px; background-color: #071b2c40; color: white }
+.modes { grid-row: 2; display: flex; padding: 5px; gap: 4px; background-color: #071b2c40; color: white }
 .modes button { border-radius: 4rem; width: clamp(4.3rem, 21vw, 6rem); height: 3.5rem }
 .modes svg { width: 29px; height: 29px }
 .modes [aria-pressed="true"] { background: #fffbe9; color: #183348; box-shadow: inset 0 2px 3px #fff, 0 5px 12px #09233422 }
@@ -322,6 +330,5 @@ button svg { width: 24px; height: 24px; flex: none }
 }
 @media (max-height: 680px) {
   .stage { padding: 1rem 0 2.5rem; gap: .45rem }
-  .deck { min-height: 7.8rem; gap: .55rem }
-  .kit { padding-block: .55rem }
+  .deck { grid-template-rows: 46px auto; min-height: 7.8rem; gap: .55rem }
 }

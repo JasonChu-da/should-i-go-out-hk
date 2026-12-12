@@ -19,6 +19,8 @@ import { DISTRICTS } from "@/lib/location/districts";
 import type { ScoringResult } from "@/lib/scoring/types";
 
 const result: ScoringResult = {
+  actions: [],
+  rainForecastAvailable: true,
   score: 7,
   verdict: "prepare",
   verdictLabel: "可以出門，但需要準備",
@@ -319,6 +321,8 @@ describe("mobile UI semantics", () => {
 
   it("renders unavailable scoring, factors and ignored data without a score gauge", () => {
     const unavailable: ScoringResult = {
+      actions: [],
+      rainForecastAvailable: false,
       score: null,
       verdict: "unavailable",
       verdictLabel: "暫時未能判斷",

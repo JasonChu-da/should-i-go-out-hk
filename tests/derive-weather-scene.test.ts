@@ -165,20 +165,20 @@ describe("deriveWeatherScene", () => {
     });
   });
 
-  it("以地區小雨量選擇 light rain", () => {
+  it("過去小雨不會覆蓋目前晴朗圖示", () => {
     expect(deriveWeatherScene(sceneData({ rainfall: 1.2 }))).toMatchObject({
-      scene: "rain",
-      precipitation: "light",
+      scene: "clear",
+      precipitation: "none",
       severity: "normal",
     });
   });
 
-  it("天氣圖示過時時仍使用新鮮的地區雨量", () => {
+  it("圖示過時時不把歷史雨量當成目前正在下雨", () => {
     expect(
       deriveWeatherScene(sceneData({ icons: [62], iconStatus: "stale", rainfall: 1.2 })),
     ).toMatchObject({
-      scene: "rain",
-      precipitation: "light",
+      scene: "neutral",
+      precipitation: "none",
     });
   });
 
@@ -209,8 +209,8 @@ describe("deriveWeatherScene", () => {
     ).toMatchObject({ scene: "clear", precipitation: "none" });
   });
 
-  it("以地區大雨量選擇 heavy rain", () => {
-    expect(deriveWeatherScene(sceneData({ rainfall: 18 }))).toMatchObject({
+  it("以當前時段大雨量選擇 heavy rain", () => {
+    expect(deriveWeatherScene(sceneData({ nowcastAmounts: [0, 0, 18, 0] }))).toMatchObject({
       scene: "rain",
       precipitation: "heavy",
       severity: "caution",
@@ -393,7 +393,7 @@ describe("deriveWeatherScene", () => {
   it("warning API 失敗時仍可使用新鮮降雨場景", () => {
     expect(
       deriveWeatherScene(
-        sceneData({ warningStatus: "unavailable", warningComplete: false, rainfall: 1.2 }),
+        sceneData({ warningStatus: "unavailable", warningComplete: false, icons: [62] }),
       ),
     ).toMatchObject({
       scene: "rain",
@@ -434,7 +434,7 @@ describe("deriveWeatherScene", () => {
   });
 
   it("每個非 neutral 場景都提供可解釋原因", () => {
-    expect(deriveWeatherScene(sceneData({ rainfall: 1.2 }))).toMatchObject({
+    expect(deriveWeatherScene(sceneData({ icons: [62] }))).toMatchObject({
       scene: "rain",
       reason: expect.any(String),
     });

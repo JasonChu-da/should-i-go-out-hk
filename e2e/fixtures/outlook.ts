@@ -72,6 +72,7 @@ export function buildOutlookFixture(
   const localized = locationId !== "hong-kong";
   const locationLabel = LOCATION_LABELS[locationId] ?? "測試地區";
   const rainfall = locationId === "central-and-western" ? 5 : 0;
+  const icon = locationId === "central-and-western" ? 63 : 50;
   const weatherSource = source("weather");
   const warningSource = source("warnings");
   const forecastSource = source("forecast");
@@ -90,12 +91,12 @@ export function buildOutlookFixture(
         : "非地區化結果；即時雨量及 AQHI 採用全港有效資料中的保守代表值，未來降雨採用十八區代表格點最高值。",
     },
     weather: {
-      conditionIcons: metric("天氣狀況", [50], "香港天文台"),
+      conditionIcons: metric("天氣狀況", [icon], "香港天文台"),
       rainfallMm: metric("雨量", rainfall, locationLabel),
       temperatureC: metric("氣溫", 30, "香港天文台"),
       humidityPercent: metric("相對濕度", 80, "香港天文台"),
       uvIndex: metric("紫外線指數", 7, "京士柏"),
-      icons: [50],
+      icons: [icon],
       warningMessages: [],
       specialWeatherTips: [],
       source: weatherSource,

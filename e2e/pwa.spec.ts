@@ -570,6 +570,15 @@ test("已載入頁面區分離線與服務不可用，並只在真實成功後�
 
   apiMode = { type: "http-error", status: 503 };
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  // A failed refresh can retain still-valid readings, but offline clears them.
+  await page.getByRole("button", { name: "更新失敗" }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("只按仍然有效的資料判斷");
+  await expect(page.locator(".timeline")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await context.setOffline(true);
+  await expect(page.locator('main[data-outlook-state="offline"]')).toBeVisible();
+  await expectNoDerivedWeather(page);
+  await context.setOffline(false);
   await expect(
     page.locator('main[data-outlook-state="unavailable"]'),
   ).toBeVisible();
@@ -715,9 +724,10 @@ test("較舊的延遲請求不會覆蓋較新的地區結果", async ({
   });
   await expect(page.locator('main[data-outlook-state="ready"]')).toBeVisible();
   await expect(page.locator(".location-name")).toHaveText("中西區");
+  // The district's 5 mm hourly total deducts two points from the baseline seven.
   await expect(page.locator('[role="progressbar"]')).toHaveAttribute(
     "aria-valuenow",
-    "4",
+    "5",
   );
 
   releaseOld();
@@ -726,7 +736,7 @@ test("較舊的延遲請求不會覆蓋較新的地區結果", async ({
   await expect(page.locator(".location-name")).toHaveText("中西區");
   await expect(page.locator('[role="progressbar"]')).toHaveAttribute(
     "aria-valuenow",
-    "4",
+    "5",
   );
 });
 

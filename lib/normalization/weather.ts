@@ -6,7 +6,9 @@ import type {
 import { OUTLOOK_NUMERIC_RANGES } from "@/lib/domain/outlook";
 import { FRESHNESS_THRESHOLDS_MS } from "@/lib/freshness";
 import {
+  DISTRICTS,
   getDistrictById,
+  type DistrictId,
   type LocationId,
 } from "@/lib/location/districts";
 import {
@@ -82,27 +84,15 @@ function isSameRainfallPlace(left: string, right: string): boolean {
   return normalizeRainfallPlace(left) === normalizeRainfallPlace(right);
 }
 
-function isValidRainfallMaximum(
-  item: HkoRainfallItem,
-): item is HkoRainfallItem & { max: number } {
-  return item.max !== undefined && Number.isFinite(item.max) && item.max >= 0;
-}
-
-function findHighestRainfall(
-  items: readonly HkoRainfallItem[],
-): HkoRainfallItem | undefined {
-  let highest: (HkoRainfallItem & { max: number }) | undefined;
-
-  for (const item of items) {
-    if (
-      isValidRainfallMaximum(item) &&
-      (highest === undefined || item.max > highest.max)
-    ) {
-      highest = item;
-    }
+function districtMaxima(items: readonly HkoRainfallItem[]) {
+  const maxima = new Map<DistrictId, number>();
+  for (const { place, max } of items) {
+    if (max === undefined || !Number.isFinite(max) || max < 0 ||
+        max > OUTLOOK_NUMERIC_RANGES.rainfallMm.max) continue;
+    const district = DISTRICTS.find(d => isSameRainfallPlace(place, d.rainfallPlace));
+    if (district) maxima.set(district.id, Math.max(maxima.get(district.id) ?? 0, max));
   }
-
-  return highest;
+  return [...maxima].sort((a, b) => b[1] - a[1]);
 }
 
 function findFirstAvailableStation(
@@ -119,7 +109,7 @@ function findFirstAvailableStation(
   return undefined;
 }
 
-function isUvNightTime(now: Date): boolean {
+export function isUvNightTime(now: Date): boolean {
   if (!Number.isFinite(now.getTime())) return false;
 
   const hongKongHour = Number(
@@ -187,16 +177,12 @@ export function normalizeWeather(
     locationId === "hong-kong" ? undefined : getDistrictById(locationId);
   const rainfallItems = value.rainfall?.data ?? [];
 
-  const rainfallObservation =
-    locationId === "hong-kong"
-      ? findHighestRainfall(rainfallItems)
-      : rainfallItems.find(
-          (item) =>
-            district !== undefined &&
-            isSameRainfallPlace(item.place, district.rainfallPlace),
-        );
+  const maxima = locationId === "hong-kong" ? districtMaxima(rainfallItems) : null;
+  const rainfallObservation = district && rainfallItems.find(
+    (item) => isSameRainfallPlace(item.place, district.rainfallPlace),
+  );
   const rainfallMm = createWeatherMetric({
-    value: rainfallObservation?.max ?? null,
+    value: maxima?.[0]?.[1] ?? rainfallObservation?.max ?? null,
     label: "雨量",
     place:
       locationId === "hong-kong"
@@ -262,6 +248,10 @@ export function normalizeWeather(
   return {
     conditionIcons,
     rainfallMm,
+    rainfallScope: maxima && rainfallMm.status === "fresh" ? {
+      validDistricts: maxima.length,
+      wetDistricts: maxima.filter(([, max]) => max > 0).map(([id]) => id),
+    } : undefined,
     temperatureC,
     humidityPercent,
     uvIndex,

@@ -99,6 +99,92 @@ function normalInput(): ScoringInput {
 }
 
 describe("scoreOutlook", () => {
+  it("區分過去微雨、稍後無雨和運動路況", () => {
+    const input = normalInput();
+    input.rainfallMm = fresh(1);
+    input.temperatureC = fresh(21);
+    input.humidityPercent = fresh(91);
+    input.aqhi = fresh({ value: 4, display: "4" });
+    input.uvIndex = { status: "notApplicable" };
+    const general = scoreOutlook(input, "general");
+    expect(general.score).toBe(9);
+    expect(general.actions.map(a => a.kind)).toEqual(["slippery"]);
+    const exercise = scoreOutlook(input, "exercise");
+    expect(exercise.score).toBe(6);
+    expect(exercise.recommendations.join("")).not.toMatch(/帶傘|改期/);
+    expect(exercise.recommendations.join("")).toContain("濕滑");
+    expect(scoreOutlook(input, "laundry").score).toBe(6);
+    input.rainfallMm = stale();
+    expect(scoreOutlook(input, "general").actions.some(a => a.kind === "slippery")).toBe(false);
+  });
+
+  it("即使不扣分或過去雨量主導扣分，仍提醒稍後的雨段", () => {
+    const input = normalInput();
+    input.rainfallNowcast = nowcast([0, 0, 0, 0.5]);
+    expect(scoreOutlook(input, "general")).toMatchObject({
+      score: 10, actions: [{ kind: "umbrella", text: expect.stringContaining("90–120") }],
+    });
+    input.rainfallMm = fresh(3);
+    expect(scoreOutlook(input, "general")).toMatchObject({
+      score: 8, actions: [{ kind: "umbrella", label: "稍後備傘" }],
+    });
+    expect(scoreOutlook(input, "exercise").actions[0].kind).toBe("shorten");
+    expect(scoreOutlook(input, "laundry").actions[0].label).toBe("提早收衣");
+  });
+
+  it("分辨連續、間歇、雨勢增強及預報缺失", () => {
+    const input = normalInput();
+    input.rainfallNowcast = nowcast([1, 1, 0, 0]);
+    expect(scoreOutlook(input, "general").actions[0].label).toBe("帶傘");
+    input.rainfallNowcast = nowcast([1, 0, 5, 0]);
+    expect(scoreOutlook(input, "general").actions[0].text).toContain("預測雨量增加");
+    input.rainfallNowcast = missing();
+    for (const mode of ["general", "exercise", "laundry"] as const) {
+      const result = scoreOutlook(input, mode);
+      expect(result.rainForecastAvailable).toBe(false);
+      expect(result.actions[0]).toMatchObject({ kind: "check", text: expect.stringContaining("未能確認") });
+    }
+    input.rainfallMm = fresh(1);
+    expect(scoreOutlook(input, "general").actions[0].kind).toBe("umbrella");
+  });
+
+  it.each(["明日有大雨", "大致沒有驟雨", "初時有雨，稍後轉晴", "驟雨逐漸減少", "今晚有一兩陣驟雨"])(
+    "不以時間有限、否定或減弱的文字直接扣晾衣分：%s", description => {
+      const input = normalInput();
+      input.forecastDescription = fresh(description);
+      expect(scoreOutlook(input, "laundry").score).toBe(10);
+    },
+  );
+
+  it("只保留嚴重警告的行動，不混入帶傘、補水或一般晾衣建議", () => {
+    const input = normalInput();
+    input.rainfallNowcast = nowcast([1, 2, 3, 4]);
+    input.temperatureC = fresh(35);
+    input.warnings = fresh([{ family: "WRAIN", code: "WRAINB", name: "黑色暴雨" }]);
+    for (const mode of ["general", "exercise", "laundry"] as const) {
+      const result = scoreOutlook(input, mode);
+      expect(result.actions).toMatchObject([{ kind: "warning", text: expect.stringContaining("安全室內") }]);
+      expect(result.recommendations).toEqual(result.actions.map(a => a.text));
+      expect(result.score).toBeLessThanOrEqual(1);
+    }
+    input.warnings = fresh([{ family: "WTMW", code: "WTMW", name: "海嘯警告" }]);
+    expect(scoreOutlook(input, "general").recommendations[0]).toContain("遠離岸邊");
+  });
+
+  it("固定其餘條件，加大近期或預測雨量不會提高分數", () => {
+    for (const mode of ["general", "exercise", "laundry"] as const) {
+      for (const source of ["observed", "now", "later"]) {
+        const scores = [0, 0.49, 0.5, 1, 2.5, 5, 5.1, 10, 30].map(mm => {
+          const input = normalInput();
+          if (source === "observed") input.rainfallMm = fresh(mm);
+          else input.rainfallNowcast = nowcast(source === "now" ? [mm, 0, 0, 0] : [0, 0, 0, mm]);
+          return scoreOutlook(input, mode).score;
+        });
+        expect(scores).toEqual([...scores].sort((a, b) => Number(b) - Number(a)));
+      }
+    }
+  });
+
   it.each<ActivityMode>(["general", "exercise", "laundry"])(
     "normal weather scores 10 in %s mode",
     (mode) => {
@@ -111,8 +197,8 @@ describe("scoreOutlook", () => {
 
   it.each([
     ["general", 9],
-    ["exercise", 8],
-    ["laundry", 3],
+    ["exercise", 9],
+    ["laundry", 9],
   ] as const)("applies light rainfall once in %s mode", (mode, expected) => {
     const input = normalInput();
     input.rainfallMm = fresh(1);
@@ -122,9 +208,9 @@ describe("scoreOutlook", () => {
   });
 
   it.each([
-    ["general", 3],
-    ["exercise", 2],
-    ["laundry", 0],
+    ["general", 6],
+    ["exercise", 4],
+    ["laundry", 7],
   ] as const)("handles heavy rainfall in %s mode", (mode, expected) => {
     const input = normalInput();
     input.rainfallMm = fresh(15);
@@ -144,7 +230,7 @@ describe("scoreOutlook", () => {
     input.temperatureC = fresh(33);
     input.humidityPercent = fresh(85);
     expect(scoreOutlook(input, "general").score).toBe(6);
-    expect(scoreOutlook(input, "exercise").score).toBe(0);
+    expect(scoreOutlook(input, "exercise").score).toBe(2);
 
     input.humidityPercent = stale();
     const staleHumidity = scoreOutlook(input, "general");
@@ -251,11 +337,15 @@ describe("scoreOutlook", () => {
   it("uses a limited, tested forecast phrase list only for laundry", () => {
     const showers = normalInput();
     showers.forecastDescription = fresh("大致多雲，有幾陣驟雨。");
-    expect(scoreOutlook(showers, "laundry").score).toBe(7);
+    expect(scoreOutlook(showers, "laundry").score).toBe(9);
     expect(scoreOutlook(showers, "general").score).toBe(10);
+    showers.rainfallNowcast = missing();
+    expect(scoreOutlook(showers, "laundry").score).toBe(7);
 
     const heavy = normalInput();
     heavy.forecastDescription = fresh("部分地區雨勢較大。\n");
+    expect(scoreOutlook(heavy, "laundry").score).toBe(7);
+    heavy.rainfallNowcast = stale();
     expect(scoreOutlook(heavy, "laundry").score).toBe(3);
 
     const negative = normalInput();
@@ -514,9 +604,9 @@ describe("scoreOutlook", () => {
 
   it.each([
     [2.49, 9],
-    [2.5, 7],
-    [10, 3],
-    [30, 1],
+    [2.5, 8],
+    [10, 6],
+    [30, 3],
   ])("uses one rainfall bucket at boundary %s", (rainfall, expected) => {
     const input = normalInput();
     input.rainfallMm = fresh(rainfall);

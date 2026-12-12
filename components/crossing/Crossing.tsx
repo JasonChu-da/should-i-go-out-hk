@@ -6,6 +6,7 @@ import { DISTRICTS, HONG_KONG_WIDE, type LocationId } from "@/lib/location/distr
 import { requestDistrictFromGeolocation } from "@/lib/location/geolocation";
 import { fetchOutlookRoute } from "@/lib/outlook/browser-client";
 import { latestPublishedAt, timestampValue } from "@/lib/outlook/publication-time";
+import { reassessOutlook } from "@/lib/outlook/reassess";
 import { toScoringInput } from "@/lib/outlook/scoring-input";
 import { scoreOutlook } from "@/lib/scoring/score";
 import type { ActivityMode } from "@/lib/scoring/types";
@@ -20,6 +21,7 @@ const places = [HONG_KONG_WIDE, ...DISTRICTS];
 const modes: ActivityMode[] = ["general", "exercise", "laundry"];
 export const LAST_PUBLIC_UPDATE_STORAGE_KEY = "pwa-last-public-update:v1";
 const motionKey = "weather-scene-motion:v1";
+const refreshMs = 5 * 60_000;
 type State = "loading" | "offline" | "unavailable" | OutlookPayload;
 
 function saved(key: string) {
@@ -37,6 +39,7 @@ function useOutlook() {
   const [denied, setDenied] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [lastTime, setLastTime] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const locating = useRef<ReturnType<typeof requestDistrictFromGeolocation> | null>(null);
 
   function choose(id: LocationId) {
@@ -63,27 +66,61 @@ function useOutlook() {
   }, [manual]);
 
   useEffect(() => {
-    let controller: AbortController;
+    let controller: AbortController | null = null;
+    let snapshot: OutlookPayload | null = null;
+    let clockOffset = 0;
+    let refreshAt = 0;
+    let timer: number;
     const fail = (status: "offline" | "unavailable") => {
+      window.clearTimeout(timer);
+      snapshot = null;
       const time = saved(LAST_PUBLIC_UPDATE_STORAGE_KEY);
       if (timestampValue(time) !== null) setLastTime(time);
       setState(status);
     };
     const offline = () => {
-      controller.abort();
+      controller?.abort();
+      controller = null;
       fail("offline");
     };
-    const load = () => {
+
+    function sync(afterRequest = false) {
+      window.clearTimeout(timer);
+      if (!snapshot || (!afterRequest && document.hidden)) return;
+      const now = Date.now();
+      const { data, nextCheckMs, warningExpired } = reassessOutlook(
+        snapshot, Math.max(Date.parse(snapshot.generatedAt), now + clockOffset),
+      );
+      if (data.status === "error") {
+        fail("unavailable");
+        if (!afterRequest && !controller) load();
+        return;
+      }
+      snapshot = data;
+      setState(data);
+      if (document.hidden) return;
+      if (!controller && (now >= refreshAt || (warningExpired && !afterRequest))) load();
+      timer = window.setTimeout(resume, controller ? nextCheckMs : Math.min(nextCheckMs, refreshAt - now));
+    }
+    const resume = () => sync();
+
+    function load() {
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
+      const started = Date.now();
+      refreshAt = started + refreshMs;
       void Promise.resolve().then(async () => {
         if (signal.aborted) return;
-        setState("loading");
+        if (!snapshot) setState("loading");
         const response = await fetchOutlookRoute(location, { signal });
         if (signal.aborted) return;
+        controller = null;
         if (!response.ok || response.payload.status === "error") {
-          fail(navigator.onLine ? "unavailable" : "offline");
+          if (snapshot && navigator.onLine) {
+            setRefreshFailed(true);
+            sync(true);
+          } else fail(navigator.onLine ? "unavailable" : "offline");
           return;
         }
         const time = latestPublishedAt(response.payload);
@@ -91,20 +128,30 @@ function useOutlook() {
           setLastTime(time);
           remember(LAST_PUBLIC_UPDATE_STORAGE_KEY, time);
         }
-        setState(response.payload);
+        // The server stamps generatedAt before retrieving the upstream data.
+        // Device time is only used to measure elapsed time, not the data's age.
+        snapshot = response.payload;
+        clockOffset = Date.parse(snapshot.generatedAt) - started;
+        setRefreshFailed(false);
+        sync(true);
       });
-    };
+    }
     load();
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
     window.addEventListener("offline", offline);
     window.addEventListener("online", load);
     return () => {
-      controller.abort();
+      controller?.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", load);
     };
   }, [location, attempt]);
 
-  return { state, location, choose, denied: denied && !manual, lastTime, retry: () => setAttempt(n => n + 1) };
+  return { state, location, choose, denied: denied && !manual, lastTime, refreshFailed, retry: () => setAttempt(n => n + 1) };
 }
 
 // Mounted only after the browser has received its first outlook.
@@ -135,7 +182,7 @@ function DeviceClock() {
 }
 
 export default function Crossing({ period }: { period: WeatherPeriod }) {
-  const { state, location, choose, denied, lastTime, retry } = useOutlook();
+  const { state, location, choose, denied, lastTime, refreshFailed, retry } = useOutlook();
   const [mode, setMode] = useState<ActivityMode>("general");
   const [moving, setMoving] = useState(true);
   const picker = useRef<HTMLDialogElement>(null);
@@ -214,10 +261,10 @@ export default function Crossing({ period }: { period: WeatherPeriod }) {
           {temp?.status === "fresh" && temp.value !== null && <strong>{temp.value}°</strong>}
           <DeviceClock/>
         </button>
-        {!!(active.length || unavailable || partial) &&
+        {!!(active.length || unavailable || partial || refreshFailed) &&
           <button className="notice" onClick={show}>
             <SymbolIcon name="caution"/>
-            {[...active.map(item => item.name), unavailable && "警告未核實",
+            {[...active.map(item => item.name), unavailable && "警告未核實", refreshFailed && "更新失敗",
               partial && !unavailable && (data.rainfallNowcast.forecast.status !== "fresh" ? "雨勢預測不完整" : "觀測不完整")].filter(Boolean).join(" · ")}
           </button>}
       </>}
@@ -249,6 +296,8 @@ export default function Crossing({ period }: { period: WeatherPeriod }) {
       <div>
         <button className="dismiss" aria-label="關閉" onClick={() => briefing.current?.close()}><SymbolIcon name="close"/></button>
         {data && result && <Briefing data={data} result={result} mode={mode} retry={retry}/>}
+        {data && refreshFailed && <p role="alert">未能更新，只按仍然有效的資料判斷。</p>}
+        {data?.status === "ok" && refreshFailed && <button className="again" onClick={retry}><SymbolIcon name="refresh"/>再查一次</button>}
       </div>
     </dialog>
   </main>;

@@ -13,13 +13,19 @@ const modeValues = (general: number, exercise: number, laundry: number): ModeVal
   laundry,
 });
 
-/** Descending rules; only the first matching bucket applies. */
+/** Residual effects of past rain. Upcoming rain is assessed separately. */
 export const RAINFALL_THRESHOLDS: readonly NumericThreshold[] = [
-  { min: 30, penalties: modeValues(9, 10, 10) },
-  { min: 10, penalties: modeValues(7, 8, 10) },
-  { min: 2.5, penalties: modeValues(3, 4, 9) },
-  { min: Number.MIN_VALUE, penalties: modeValues(1, 2, 7) },
+  { min: 30, penalties: modeValues(7, 8, 5) },
+  { min: 10, penalties: modeValues(4, 6, 3) },
+  { min: 2.5, penalties: modeValues(2, 3, 2) },
+  { min: Number.MIN_VALUE, penalties: modeValues(1, 1, 1) },
 ];
+
+export const RAIN_ADVICE = { recentHighMm: 10, increaseMinMm: 2.5, increaseRatio: 2 };
+export const LAUNDRY_FORECAST_PENALTIES = {
+  withNowcast: { heavy: 3, showers: 1, later: 0 },
+  withoutNowcast: { heavy: 7, showers: 3, later: 0 },
+};
 
 export interface NowcastRainfallThreshold {
   min: number;
@@ -57,24 +63,72 @@ export const TEMPERATURE_THRESHOLDS: readonly NumericThreshold[] = [
   { min: 28, penalties: modeValues(1, 2, 0) },
 ];
 
+// Site comfort and drying rules, independent of official warning criteria.
+export const COLD_THRESHOLDS = [
+  { below: 10, penalty: 3, recommendation: "氣溫低，穿足禦寒衣物，避免長時間吹冷風。" },
+  { below: 13, penalty: 2, recommendation: "天氣寒冷，出門前加穿保暖衣物。" },
+  { below: 16, penalty: 1, recommendation: "天氣較冷，帶備外套保暖。" },
+  { below: 20, penalty: 0, recommendation: "天氣稍涼，怕冷可帶薄外套。" },
+] as const;
+
+export const HUMID_HEAT = { temperature: 33, humidity: 85, extra: modeValues(1, 2, 0) };
+export const SLOW_DRYING_BELOW_C = 16;
+
 export const HUMIDITY_THRESHOLDS: readonly NumericThreshold[] = [
   { min: 95, penalties: modeValues(0, 3, 5) },
   { min: 85, penalties: modeValues(0, 2, 3) },
   { min: 70, penalties: modeValues(0, 0, 1) },
 ];
 
-export const UV_THRESHOLDS: readonly NumericThreshold[] = [
-  { min: 11, penalties: modeValues(3, 6, 0) },
-  { min: 8, penalties: modeValues(2, 4, 0) },
-  { min: 6, penalties: modeValues(1, 2, 0) },
-  { min: 3, penalties: modeValues(0, 1, 0) },
+interface ExposureThreshold extends NumericThreshold {
+  label: string;
+  recommendation: string;
+}
+
+export const UV_THRESHOLDS: readonly ExposureThreshold[] = [
+  {
+    min: 11, penalties: modeValues(3, 6, 0), label: "避免曝曬",
+    recommendation: "紫外線極高，避免中午在陽光下活動，外出時留在遮蔭處並做好防曬。",
+  },
+  {
+    min: 8, penalties: modeValues(2, 4, 0), label: "避開烈日",
+    recommendation: "紫外線甚高，盡量避免中午曝曬，選擇有遮蔭的路線並做好防曬。",
+  },
+  {
+    min: 6, penalties: modeValues(1, 2, 0), label: "加強防曬",
+    recommendation: "紫外線高，戴帽及塗防曬液，中午選擇有遮蔭的地方活動。",
+  },
+  {
+    min: 3, penalties: modeValues(0, 1, 0), label: "防曬",
+    recommendation: "中午在戶外宜選擇有遮蔭的地方，戴帽及塗防曬液。",
+  },
 ];
 
-export const AQHI_THRESHOLDS: readonly NumericThreshold[] = [
-  { min: 11, penalties: modeValues(5, 10, 0) },
-  { min: 8, penalties: modeValues(3, 7, 0) },
-  { min: 7, penalties: modeValues(1, 3, 0) },
-  { min: 4, penalties: modeValues(0, 1, 0) },
+export const AQHI_THRESHOLDS: readonly ExposureThreshold[] = [
+  {
+    min: 11, penalties: modeValues(5, 10, 0), label: "少留戶外",
+    recommendation: "盡量減少戶外逗留和體力消耗。兒童、長者及心肺病患者應避免在戶外逗留及用力活動。",
+  },
+  {
+    min: 8, penalties: modeValues(3, 7, 0), label: "減少戶外活動",
+    recommendation: "減少戶外逗留和體力消耗，尤其在交通繁忙的地方。兒童、長者及心肺病患者應盡量減少戶外活動。",
+  },
+  {
+    min: 7, penalties: modeValues(1, 3, 0), label: "敏感者留意",
+    recommendation: "兒童、長者及心肺病患者宜減少戶外逗留和體力消耗，尤其在交通繁忙的地方。",
+  },
+  {
+    min: 4, penalties: modeValues(0, 1, 0), label: "留意不適",
+    recommendation: "心肺病患者如感不適，可考慮降低戶外運動強度。",
+  },
+];
+
+// Independent warnings remain additive. Within a group only the largest penalty applies.
+export const WARNING_OVERLAPS = [
+  ["warning-WHOT", "temperature", "heat-humidity", "humidity"],
+  ["warning-WCOLD", "warning-WFROST", "cold", "drying"],
+  ["warning-WRAINR", "warning-WRAINA", "rain-risk"],
+  ["warning-WMSGNL", "warning-TC1", "warning-TC3"],
 ];
 
 export interface WarningRule {
@@ -93,14 +147,14 @@ export const WARNING_RULES: Readonly<Record<string, WarningRule>> = {
   TC8SW: { penalties: modeValues(0, 0, 0), cap: 1, recommendation: STAY_INDOORS },
   TC9: { penalties: modeValues(0, 0, 0), cap: 1, recommendation: STAY_INDOORS },
   TC10: { penalties: modeValues(0, 0, 0), cap: 1, recommendation: STAY_INDOORS },
-  WTMW: { penalties: modeValues(0, 0, 0), cap: 1, recommendation: STAY_INDOORS },
+  WTMW: { penalties: modeValues(0, 0, 0), cap: 1, recommendation: "遠離岸邊，前往內陸或高地，遵從政府最新疏散指示。" },
   WRAINR: {
     penalties: modeValues(7, 8, 9),
     recommendation: "避免不必要的戶外活動，留意水浸及交通情況。",
   },
   WRAINA: {
     penalties: modeValues(4, 6, 7),
-    recommendation: "帶傘並預留交通時間；戶外運動或晾衫宜改期。",
+    recommendation: "留意雨勢及交通情況，戶外運動或晾衣宜改期。",
   },
   WTS: {
     penalties: modeValues(4, 7, 7),
@@ -158,7 +212,6 @@ export const SCORE_CAPS = {
 export const FORECAST_RAIN_PATTERNS = {
   heavy: ["雨勢較大", "雨勢頗大", "大雨", "暴雨", "狂風雷暴"],
   showers: ["驟雨", "有雨", "雷雨", "雷暴"],
-  negative: ["沒有雨", "無雨"],
 } as const;
 
 export function getPenalty(
@@ -185,19 +238,18 @@ export function getNowcastRainfallPenalty(
     : 0;
 }
 
-export function getForecastRainLevel(text: string): "heavy" | "showers" | null {
-  const normalized = FORECAST_RAIN_PATTERNS.negative.reduce(
-    (result, phrase) => result.replaceAll(phrase, ""),
-    text,
-  );
-
-  if (FORECAST_RAIN_PATTERNS.heavy.some((phrase) => normalized.includes(phrase))) {
-    return "heavy";
+/** Only clear near-term clauses can affect drying. Preserve the full text for reading. */
+export function getForecastRainLevel(text: string, period?: string | null): "heavy" | "showers" | "later" | null {
+  const tomorrow = /明日|明天|明早|明晚|後日|未來數天/;
+  if (period && tomorrow.test(period) && !/今日|今天|本日|今晚/.test(period)) return null;
+  let level: "showers" | "later" | null = null;
+  for (const clause of text.split(tomorrow, 1)[0].split(/[，。；、\n]/)) {
+    if (/沒有|無雨|無驟雨|不會|未見|已停|減少|減弱|轉晴/.test(clause)) continue;
+    const heavy = FORECAST_RAIN_PATTERNS.heavy.some(phrase => clause.includes(phrase));
+    if (!heavy && !FORECAST_RAIN_PATTERNS.showers.some(phrase => clause.includes(phrase))) continue;
+    if (/初時|稍後|今晚|晚上|一兩陣|零星/.test(clause)) level ??= "later";
+    else if (heavy) return "heavy";
+    else level = "showers";
   }
-
-  if (FORECAST_RAIN_PATTERNS.showers.some((phrase) => normalized.includes(phrase))) {
-    return "showers";
-  }
-
-  return null;
+  return level;
 }

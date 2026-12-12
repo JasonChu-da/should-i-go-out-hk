@@ -2,21 +2,29 @@ import {
   RAINFALL_NOWCAST_SIGNAL_MM,
   type RainfallNowcastValue,
 } from "@/lib/domain/outlook";
+import { hongKongWeatherPeriod } from "@/lib/weather-scene/hong-kong-period";
 import {
   AQHI_THRESHOLDS,
+  COLD_THRESHOLDS,
   getForecastRainLevel,
   getNowcastRainfallPenalty,
   getPenalty,
   HUMIDITY_THRESHOLDS,
+  HUMID_HEAT,
+  LAUNDRY_FORECAST_PENALTIES,
+  RAIN_ADVICE,
   RAINFALL_THRESHOLDS,
   SCORE_CAPS,
+  SLOW_DRYING_BELOW_C,
   TEMPERATURE_THRESHOLDS,
   UV_THRESHOLDS,
+  WARNING_OVERLAPS,
   WARNING_RULES,
   type WarningRule,
 } from "./thresholds";
 import type {
   ActivityMode,
+  Advice,
   ActiveWarning,
   Evidence,
   EvidenceUnavailableStatus,
@@ -26,6 +34,7 @@ import type {
   ScoringResult,
   Verdict,
 } from "./types";
+import { selectAdvice } from "./advice";
 
 const MODE_LABELS: Record<ActivityMode, string> = {
   general: "一般外出",
@@ -49,7 +58,7 @@ interface RainRiskCandidate {
   effectiveStartAt: string | null;
   rainfallMm?: number;
   nowcastPeriodIndex?: number;
-  forecastLevel?: "heavy" | "showers";
+  forecastLevel?: NonNullable<ReturnType<typeof getForecastRainLevel>>;
 }
 
 const RAIN_SOURCE_ORDER: Record<RainRiskSource, number> = {
@@ -131,6 +140,58 @@ function firstNowcastRainSummary(
   return first.isPartiallyElapsed
     ? `${nowcastPlace(input)}目前這個半小時預報時段有降雨訊號`
     : `${nowcastPlace(input)}${timing}可能有雨`;
+}
+
+// Advice follows the next relevant rain window even when another source wins the deduction.
+function getRainAdvice(
+  input: ScoringInput,
+  mode: ActivityMode,
+  nowcast: RainfallNowcastValue | null,
+  forecast: RainRiskCandidate["forecastLevel"],
+): Advice | null {
+  const recent = isFresh(input.rainfallMm) ? input.rainfallMm.value : 0;
+  if (nowcast?.firstRainWindow) {
+    const first = nowcast.firstRainWindow.firstPeriodIndex;
+    const start = nowcast.periods[first];
+    const timing = firstNowcastRainSummary(input, nowcast);
+    const later = Date.parse(start.periodStartAt) > Date.parse(input.generatedAt);
+    const stronger = nowcast.periods.slice(first + 1).some(period =>
+      period.rainfallMm >= RAIN_ADVICE.increaseMinMm &&
+      period.rainfallMm >= start.rainfallMm * RAIN_ADVICE.increaseRatio);
+    const trend = stronger ? "，其後預測雨量增加" :
+      nowcast.firstRainWindow.lastPeriodIndex > first ? "，連續多段都有雨訊號" : "";
+    if (mode === "laundry") {
+      return later
+        ? { kind: "dry", label: "提早收衣", text: `${timing}${trend}。雨前收衣，無人收衣宜在室內晾。` }
+        : { kind: "delay", label: "室內晾", text: `${timing}${trend}，宜改在室內晾衣。` };
+    }
+    if (mode === "exercise") {
+      return later
+        ? { kind: "shorten", label: "縮短路線", text: `${timing}${trend}，選擇可提早折返的路線。` }
+        : { kind: "slippery", label: "留意路滑", text: `${timing}${trend}，留意路滑，必要時改在室內運動。` };
+    }
+    return { kind: "umbrella", label: later ? "稍後備傘" : "帶傘",
+      text: `${timing}${trend}。${stronger ? "可避開雨勢較大的時段，外出請備傘。" : later ? "長時間外出可備傘。" : "外出請帶傘。"}` };
+  }
+  if (input.rainIcon) {
+    const text = "天文台本港圖示有降雨訊號，請核對所在地雨勢。" + (nowcast ? "" : "稍後雨勢未能確認。");
+    if (mode === "laundry") return { kind: "dry", label: "留意收衣", text };
+    if (mode === "exercise") return { kind: "slippery", label: "留意路況", text };
+    return { kind: "umbrella", label: "備傘", text: text + "可備傘出門。" };
+  }
+  if (!nowcast) {
+    const text = "稍後雨勢未能確認，請再查短時預報。";
+    if (mode === "general" && recent > 0) return { kind: "umbrella", label: "備傘", text: "近期曾下雨，可備傘。" + text };
+    return { kind: "check", label: "再查雨勢", text: text + (mode === "laundry" ? "無人收衣宜在室內晾。" : "") };
+  }
+  if (mode === "laundry") {
+    if (forecast) return { kind: "dry", label: "留意收衣", text: "短時預報未見明顯雨勢，但本港文字預報提及降雨。長時間晾衣要留意收衣。" };
+    return recent > 0 ? { kind: "dry", label: "檢查晾架", text: "近期曾下雨，先檢查晾衣位置是否乾爽。" } : null;
+  }
+  if (recent >= RAIN_ADVICE.recentHighMm && mode === "general") {
+    return { kind: "umbrella", label: "留意積水", text: "近期雨量較多，留意路面積水，可備傘並再查雨勢。" };
+  }
+  return recent > 0 ? { kind: "slippery", label: "留意路滑", text: "近期曾下雨，路面可能仍然濕滑。短時預報暫未見明顯雨勢。" } : null;
 }
 
 function describeNowcastCandidate(
@@ -257,13 +318,16 @@ function verdictForScore(score: number): { verdict: Verdict; label: string } {
   return { verdict: "avoid", label: "不建議戶外活動" };
 }
 
-function unavailableResult(ignoredFactors: IgnoredFactor[]): ScoringResult {
+function unavailableResult(ignoredFactors: IgnoredFactor[], rainForecastAvailable: boolean): ScoringResult {
+  const text = "請稍後重試，並查看香港天文台的最新天氣及警告。";
   return {
     score: null,
     verdict: "unavailable",
     verdictLabel: "資料不足，暫未能評分",
     summary: "目前沒有足夠的新鮮資料評估這個模式。",
-    recommendations: ["請稍後重試，並查看香港天文台的最新天氣及警告。"],
+    actions: [{ kind: "check", label: "稍後再查", text }],
+    rainForecastAvailable,
+    recommendations: [text],
     factors: [],
     ignoredFactors,
     isLimited: true,
@@ -274,10 +338,13 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
   const factors: ScoreFactor[] = [];
   const ignoredFactors: IgnoredFactor[] = [];
   let coreFreshCount = 0;
+  const freshNowcast = isFresh(input.rainfallNowcast) &&
+    Date.parse(input.rainfallNowcast.value.coverageEndAt) > Date.parse(input.generatedAt)
+    ? input.rainfallNowcast.value : null;
+  let rainAdvice: Advice | null = null;
 
   const applyRainRisk = (): void => {
     const candidates: RainRiskCandidate[] = [];
-    let freshNowcast: RainfallNowcastValue | null = null;
 
     if (isFresh(input.rainfallMm)) {
       coreFreshCount += 1;
@@ -294,8 +361,7 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
       addIgnored(ignoredFactors, "rainfall", "雨量", input.rainfallMm);
     }
 
-    if (isFresh(input.rainfallNowcast)) {
-      freshNowcast = input.rainfallNowcast.value;
+    if (freshNowcast) {
       const generatedAtMs = Date.parse(input.generatedAt);
       for (const [index, period] of freshNowcast.periods.entries()) {
         const endAtMs = Date.parse(period.periodEndAt);
@@ -330,11 +396,12 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
         coreFreshCount += 1;
         const forecastLevel = getForecastRainLevel(
           input.forecastDescription.value,
+          input.forecastPeriod,
         );
         if (forecastLevel) {
           candidates.push({
             source: "forecast",
-            penalty: forecastLevel === "heavy" ? 7 : 3,
+            penalty: LAUNDRY_FORECAST_PENALTIES[freshNowcast ? "withNowcast" : "withoutNowcast"][forecastLevel],
             effectiveStartAt: null,
             forecastLevel,
           });
@@ -350,11 +417,12 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
     }
 
     const selected = selectRainRiskCandidate(candidates);
-    if (!selected || selected.penalty === 0) return;
+    const forecast = candidates.find(candidate => candidate.source === "forecast");
+    rainAdvice = getRainAdvice(input, mode, freshNowcast, forecast?.forecastLevel);
+    if (!selected) return;
 
     let label: string;
     let detail: string;
-    let priority: number;
     if (selected.source === "nowcast" && freshNowcast) {
       label = "短期降雨風險上升";
       detail = describeNowcastCandidate(
@@ -363,31 +431,23 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
         freshNowcast,
         selected,
       );
-      priority =
-        (Date.parse(selected.effectiveStartAt ?? "") -
-          Date.parse(input.generatedAt) <=
-        60 * 60_000
-          ? 760
-          : 680) + selected.penalty;
     } else if (selected.source === "observation") {
       label = "過去一小時錄得雨量";
-      detail = `錄得 ${formatNumber(selected.rainfallMm ?? 0)} 毫米雨量，${MODE_LABELS[mode]}扣 ${selected.penalty} 分。`;
+      detail = `過去一小時${input.location.id === "hong-kong" ? "各區最高" : "錄得"} ${formatNumber(selected.rainfallMm ?? 0)} 毫米，按雨後影響扣 ${selected.penalty} 分。`;
       const futureSummary =
         freshNowcast &&
         firstNowcastRainSummary(input, freshNowcast);
       if (futureSummary) detail += ` ${futureSummary}。`;
-      priority = 700 + selected.penalty;
     } else {
       label =
         selected.forecastLevel === "heavy"
           ? "預報雨勢較大"
           : "預報有驟雨或雷暴";
-      detail = `本港預報明確提及雨勢，晾衫扣 ${selected.penalty} 分。`;
+      detail = `本港文字預報提及雨勢，${selected.penalty ? `晾衫扣 ${selected.penalty} 分` : "時段或範圍有限，只作提醒"}。`;
       const futureSummary =
         freshNowcast &&
         firstNowcastRainSummary(input, freshNowcast);
       if (futureSummary) detail += ` ${futureSummary}。`;
-      priority = 350 + selected.penalty;
     }
 
     const supportingObservation = candidates.find(
@@ -399,127 +459,103 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
     ) {
       detail += ` 過去一小時亦錄得 ${formatNumber(supportingObservation.rainfallMm)} 毫米，只作輔助證據。`;
     }
-    const supportingForecast = candidates.find(
-      (candidate) => candidate.source === "forecast",
-    );
-    if (selected.source !== "forecast" && supportingForecast) {
-      detail += ` 本港預報亦提及${supportingForecast.forecastLevel === "heavy" ? "較大雨勢" : "驟雨或雷暴"}，只作輔助證據。`;
+    if (selected.source !== "forecast" && forecast) {
+      detail += ` 本港預報亦提及${forecast.forecastLevel === "heavy" ? "較大雨勢" : "雨勢"}，只作輔助證據。`;
     }
 
-    const recommendation =
-      mode === "laundry"
-        ? "有降雨訊號，改在室內晾衫或延後再晾。"
-        : mode === "exercise"
-          ? "帶傘並留意路面濕滑；戶外運動宜改期或縮短。"
-          : "建議帶傘，並在出門前留意短期降雨預報更新。";
     factors.push(
       createFactor(
         "rain-risk",
         label,
         detail,
         selected.penalty,
-        priority,
-        recommendation,
+        riskPriority(selected.penalty, 7),
+        rainAdvice?.text ?? null,
       ),
     );
   };
 
-  const applyTemperature = (): void => {
-    if (isFresh(input.temperatureC)) {
-      coreFreshCount += 1;
-      const value = input.temperatureC.value;
-      const penalty = getPenalty(TEMPERATURE_THRESHOLDS, value, mode);
-      if (penalty > 0) {
-        factors.push(
-          createFactor(
-            "temperature",
-            "天氣炎熱",
-            `氣溫 ${formatNumber(value)}°C，${MODE_LABELS[mode]}扣 ${penalty} 分。`,
-            penalty,
-            500 + penalty,
-            "補充水分、減少曝曬，感到不適便到陰涼地方休息。",
-          ),
-        );
-      }
-    } else {
-      addIgnored(ignoredFactors, "temperature", "氣溫", input.temperatureC);
-    }
-  };
-
-  const applyHumidity = (): void => {
-    if (isFresh(input.humidityPercent)) {
-      coreFreshCount += 1;
-      const value = input.humidityPercent.value;
-      const penalty = getPenalty(HUMIDITY_THRESHOLDS, value, mode);
-      if (penalty > 0) {
-        factors.push(
-          createFactor(
-            "humidity",
-            "濕度偏高",
-            `相對濕度 ${formatNumber(value)}%，${MODE_LABELS[mode]}扣 ${penalty} 分。`,
-            penalty,
-            450 + penalty,
-            mode === "laundry"
-              ? "空氣潮濕，改在室內通風位置晾衫並預留更長時間。"
-              : "空氣潮濕，降低活動強度並多休息。",
-          ),
-        );
-      }
-    } else {
-      addIgnored(ignoredFactors, "humidity", "濕度", input.humidityPercent);
-    }
-  };
+  // Rank non-warning factors by severity. Use the kind of risk only to break ties.
+  function riskPriority(penalty: number, tie: number) {
+    return 300 + penalty * 30 + tie;
+  }
 
   applyRainRisk();
 
-  if (mode !== "laundry") applyTemperature();
-  if (mode === "exercise" || mode === "laundry") applyHumidity();
+  const temperature = isFresh(input.temperatureC) ? input.temperatureC.value : null;
+  const humidity = isFresh(input.humidityPercent) ? input.humidityPercent.value : null;
+  if (temperature === null) addIgnored(ignoredFactors, "temperature", "氣溫", input.temperatureC);
+  else coreFreshCount += 1;
 
-  if (
-    mode === "general" &&
-    isFresh(input.temperatureC) &&
-    input.temperatureC.value >= 33 &&
-    !isFresh(input.humidityPercent)
-  ) {
-    addIgnored(ignoredFactors, "humidity", "濕度", input.humidityPercent);
+  if (mode !== "general" || (temperature !== null && temperature >= HUMID_HEAT.temperature)) {
+    if (humidity === null) addIgnored(ignoredFactors, "humidity", "濕度", input.humidityPercent);
+    else coreFreshCount += 1;
   }
+  const humidityPenalty = humidity === null ? 0 : getPenalty(HUMIDITY_THRESHOLDS, humidity, mode);
+  if (mode === "laundry") {
+    const night = hongKongWeatherPeriod(input.generatedAt) === "night";
+    const cool = temperature !== null && temperature < SLOW_DRYING_BELOW_C;
+    if (humidity !== null && humidityPenalty > 0) {
+      factors.push(createFactor(
+        "humidity", "濕度偏高",
+        `相對濕度 ${formatNumber(humidity)}%，衣物較難乾，扣 ${humidityPenalty} 分。`,
+        humidityPenalty, riskPriority(humidityPenalty, 3),
+        "空氣潮濕，選擇通風位置晾衣，預留較長時間。",
+      ));
+    }
+    if (night || cool) {
+      const reason = [night && "夜間缺少日照", cool && `氣溫只有 ${formatNumber(temperature)}°C`]
+        .filter(Boolean).join("，");
+      factors.push(createFactor(
+        "drying", "乾衣較慢", `${reason}，衣物可能較慢乾，扣 1 分。`, 1, riskPriority(1, 1),
+        humidityPenalty ? null : "選擇通風位置晾衣，預留較長時間。",
+      ));
+    }
+  } else {
+    if (temperature !== null) {
+      const cold = COLD_THRESHOLDS.find(rule => temperature < rule.below);
+      if (cold) {
+        factors.push(createFactor(
+          "cold", cold.penalty >= 2 ? "天氣寒冷" : "天氣較涼",
+          `氣溫 ${formatNumber(temperature)}°C，${cold.penalty ? `扣 ${cold.penalty} 分` : "只作穿衣提示"}。`,
+          cold.penalty, riskPriority(cold.penalty, 4), cold.recommendation,
+        ));
+      }
+    }
 
-  if (
-    mode !== "laundry" &&
-    isFresh(input.temperatureC) &&
-    isFresh(input.humidityPercent) &&
-    input.temperatureC.value >= 33 &&
-    input.humidityPercent.value >= 85
-  ) {
-    const penalty = mode === "exercise" ? 2 : 1;
-    factors.push(
-      createFactor(
-        "heat-humidity",
-        "又熱又潮濕",
-        `高溫與高濕度同時出現，額外扣 ${penalty} 分。`,
-        penalty,
-        560 + penalty,
-        "降低活動強度、補充水分，並安排更多陰涼處休息。",
-      ),
-    );
-  }
+    const heat = temperature === null ? 0 : getPenalty(TEMPERATURE_THRESHOLDS, temperature, mode);
+    const humidHeat = temperature !== null && temperature >= HUMID_HEAT.temperature &&
+      humidity !== null && humidity >= HUMID_HEAT.humidity;
+    if (temperature !== null && humidity !== null && (humidHeat || (heat > 0 && humidityPenalty > 0))) {
+      const penalty = Math.max(heat, humidityPenalty) + (humidHeat ? HUMID_HEAT.extra[mode] : 0);
+      factors.push(createFactor(
+        "heat-humidity", "又熱又潮濕",
+        `氣溫 ${formatNumber(temperature)}°C，相對濕度 ${formatNumber(humidity)}%，合計扣 ${penalty} 分。`,
+        penalty, riskPriority(penalty, 5), "降低活動強度、補充水分，並安排更多陰涼處休息。",
+      ));
+    } else if (temperature !== null && heat > 0) {
+      factors.push(createFactor(
+        "temperature", "天氣炎熱", `氣溫 ${formatNumber(temperature)}°C，扣 ${heat} 分。`,
+        heat, riskPriority(heat, 4), "補充水分、減少曝曬，感到不適便到陰涼地方休息。",
+      ));
+    } else if (humidity !== null && humidityPenalty > 0) {
+      factors.push(createFactor(
+        "humidity", "濕度偏高", `相對濕度 ${formatNumber(humidity)}%，扣 ${humidityPenalty} 分。`,
+        humidityPenalty, riskPriority(humidityPenalty, 3), "空氣潮濕，降低活動強度並多休息。",
+      ));
+    }
 
-  if (mode !== "laundry") {
     if (isFresh(input.uvIndex)) {
       coreFreshCount += 1;
       const value = input.uvIndex.value;
-      const penalty = getPenalty(UV_THRESHOLDS, value, mode);
-      if (penalty > 0) {
-        factors.push(
-          createFactor(
-            "uv",
-            "紫外線偏高",
-            `紫外線指數 ${formatNumber(value)}，長時間曝曬風險上升，扣 ${penalty} 分。`,
-            penalty,
-            400 + penalty,
-            "使用防曬、戴帽並盡量在有遮蔭的地方活動。",
-          ),
-        );
+      const rule = UV_THRESHOLDS.find(rule => value >= rule.min);
+      if (rule) {
+        const penalty = rule.penalties[mode];
+        factors.push(createFactor(
+          "uv", rule.label,
+          `紫外線指數 ${formatNumber(value)}，${penalty ? `扣 ${penalty} 分` : "只作防曬提示"}。`,
+          penalty, riskPriority(penalty, 2), rule.recommendation,
+        ));
       }
     } else {
       addIgnored(ignoredFactors, "uv", "紫外線", input.uvIndex);
@@ -528,18 +564,13 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
     if (isFresh(input.aqhi)) {
       coreFreshCount += 1;
       const { value, display } = input.aqhi.value;
-      const penalty = getPenalty(AQHI_THRESHOLDS, value, mode);
-      if (penalty > 0) {
-        factors.push(
-          createFactor(
-            "aqhi",
-            "空氣污染健康風險上升",
-            `AQHI ${display}，${MODE_LABELS[mode]}扣 ${penalty} 分。`,
-            penalty,
-            600 + penalty,
-            "減少戶外劇烈活動；容易受空氣污染影響的人士應格外留意。",
-          ),
-        );
+      const rule = AQHI_THRESHOLDS.find(rule => value >= rule.min);
+      if (rule && rule.penalties[mode] > 0) {
+        const penalty = rule.penalties[mode];
+        factors.push(createFactor(
+          "aqhi", rule.label, `空氣質素健康指數 ${display}，${MODE_LABELS[mode]}扣 ${penalty} 分。`,
+          penalty, riskPriority(penalty, 6), rule.recommendation,
+        ));
       }
     } else {
       addIgnored(ignoredFactors, "aqhi", "空氣質素", input.aqhi);
@@ -567,17 +598,29 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
         continue;
       }
 
-      const penalty = rule.penalties[mode];
+      const id = `warning-${warning.code}`;
+      const group = WARNING_OVERLAPS.find(ids => ids.includes(id));
+      const related = group ? factors.filter(f => group.includes(f.id)) : [];
+      const counted = related.reduce((sum, factor) => sum + factor.penalty, 0);
+      const penalty = Math.max(0, rule.penalties[mode] - counted);
       const cap = rule.cap ?? null;
+      let detail = `${warning.name}現正生效，${MODE_LABELS[mode]}扣 ${penalty} 分。`;
+      if (cap !== null) {
+        detail = `${warning.name}現正生效，分數最高為 ${cap}。`;
+      } else if (counted > 0 && rule.penalties[mode] > 0) {
+        const note = penalty ? `只補扣 ${penalty} 分` : "不重複扣分";
+        detail = `${warning.name}現正生效，同類風險已扣 ${counted} 分，${note}。`;
+      }
+      for (const factor of related) {
+        if (!factor.id.startsWith("warning-") && rule.penalties[mode] > 0) factor.recommendation = null;
+      }
       factors.push(
         createFactor(
-          `warning-${warning.code}`,
+          id,
           warning.name,
-          cap === null
-            ? `${warning.name}現正生效，${MODE_LABELS[mode]}扣 ${penalty} 分。`
-            : `${warning.name}現正生效，分數最高為 ${cap}。`,
+          detail,
           penalty,
-          cap === null ? 800 + penalty : 1100,
+          cap === null ? 800 + rule.penalties[mode] : 1100,
           rule.recommendation,
           cap,
         ),
@@ -589,7 +632,7 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
         createFactor(
           "warning-snapshot-incomplete",
           "未能完整確認目前天氣警告",
-          "至少一項警告資料格式異常，分數最高為 3。",
+          "至少一項警告資料過期或格式異常，分數最高為 3。",
           0,
           1060,
           "先查看香港天文台的最新警告詳情，再決定是否外出。",
@@ -629,7 +672,7 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
     );
   }
 
-  if (coreFreshCount === 0) return unavailableResult(ignoredFactors);
+  if (coreFreshCount === 0) return unavailableResult(ignoredFactors, !!freshNowcast);
 
   const totalPenalty = factors.reduce((sum, factor) => sum + factor.penalty, 0);
   const rawScore = Math.max(0, Math.min(10, 10 - totalPenalty));
@@ -639,22 +682,22 @@ export function scoreOutlook(input: ScoringInput, mode: ActivityMode): ScoringRe
     (left, right) => right.priority - left.priority || right.penalty - left.penalty,
   );
   const primaryFactor = sortedFactors[0];
-  const recommendations = [...new Set(sortedFactors.flatMap((factor) => factor.recommendation ?? []))].slice(
-    0,
-    3,
-  );
-
-  if (recommendations.length === 0) {
-    recommendations.push("可按原定計劃安排，出門前仍請留意短時間天氣變化。");
-  }
-
   const verdict = verdictForScore(score);
+  const actions = selectAdvice(sortedFactors, rainAdvice, mode, verdict.verdict);
+  const rainWarning = factors.some(f => f.id.startsWith("warning-WRAIN") || f.id === "warning-WTS");
+  const rainNotice = freshNowcast && !freshNowcast.firstRainWindow
+    ? rainWarning ? "暴雨或雷暴警告仍生效，請以最新警告為準。"
+      : input.rainIcon ? "本港天氣圖示仍有降雨訊號，局部雨勢可能與格點預報不同。" : undefined
+    : undefined;
   return {
     score,
     verdict: verdict.verdict,
     verdictLabel: verdict.label,
     summary: primaryFactor?.detail ?? "現有已確認資料未見明顯不利因素。",
-    recommendations,
+    actions,
+    rainForecastAvailable: !!freshNowcast,
+    rainNotice,
+    recommendations: actions.map(action => action.text),
     factors: sortedFactors,
     ignoredFactors,
     isLimited:

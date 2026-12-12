@@ -310,7 +310,7 @@ test("首屏只留地區、時間與氣溫；點燈可核對完整來源", async
   await expect(page.locator(".timeline b")).toHaveCount(0);
   await page.getByRole("button", { name: "補水", exact: true }).click();
   await expect(page.locator(".advice")).toContainText("補充水分");
-  await page.getByRole("button", { name: "防曬", exact: true }).click();
+  await page.getByRole("button", { name: "加強防曬", exact: true }).click();
   await expect(page.locator(".advice")).toContainText("戴帽");
   await expect(page.locator(".timeline li")).toHaveCount(4);
   await expect(page.locator(".readings dt")).toHaveCount(4);
@@ -394,7 +394,7 @@ test("改活動不重新下載，信號與分數跟隨所選活動", async ({ pa
   await page.locator(".kit").click();
   await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "2");
   await page.getByText("判斷依據").click();
-  await expect(page.getByText(/AQHI 7/)).toBeVisible();
+  await expect(page.getByText(/空氣質素健康指數 7/)).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "晾衣" }).click();
   await expect(page.locator("main")).toHaveAttribute("data-verdict", "suitable");
@@ -463,7 +463,7 @@ test("本機時鐘跨分鐘更新，換區圖示過時仍保留維港動態", as
   await expect(page.locator(".showers")).toHaveCount(0);
 });
 
-test("新鮮觀測可蓋過過時圖示，換區清除雨線", async ({page}) => {
+test("歷史雨量與過時圖示不觸發雨景，換區清除雨線", async ({page}) => {
   await mockOutlookApi(page, id => {
     const data = buildOutlookFixture(id);
     if (id === "central-and-western") return withStaleIconFreshObservedRain(data);
@@ -472,11 +472,60 @@ test("新鮮觀測可蓋過過時圖示，換區清除雨線", async ({page}) =>
   });
   await page.goto("/");
   await expect(page.locator("main")).toHaveAttribute("data-scene", "clear");
-  for (const [district, scene] of [["中西區","rain"],["灣仔","storm"],["沙田","clear"]]) {
+  for (const [district, scene] of [["中西區","neutral"],["灣仔","storm"],["沙田","clear"]]) {
     await page.locator(".place").click();
     await page.getByRole("button", { name: district }).click();
     await expect(page.locator("main")).toHaveAttribute("data-scene", scene);
-    await expect(page.locator(".showers")).toHaveCount(scene === "clear" ? 0 : 1);
+    await expect(page.locator(".showers")).toHaveCount(scene === "storm" ? 1 : 0);
+  }
+});
+
+test("19:52 全港最高 1 毫米但至 21:36 無雨，三個模式都不當成正在下雨", async ({page}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await mockOutlookApi(page, () => {
+    const data = buildOutlookFixture();
+    const now = "2026-07-27T11:52:00.000Z";
+    const published = "2026-07-27T11:36:00.000Z";
+    data.generatedAt = now;
+    for (const source of data.sources) {
+      source.retrievedAt = now;
+      source.publishedAt = published;
+      source.rawPublishedAt = "2026-07-27T19:36:00+08:00";
+    }
+    for (const metric of [data.weather.conditionIcons, data.weather.rainfallMm, data.weather.temperatureC,
+      data.weather.humidityPercent, data.forecast.description, data.aqhi.aqhi, data.rainfallNowcast.forecast]) {
+      metric.publishedAt = published;
+      metric.rawPublishedAt = data.weather.source.rawPublishedAt;
+    }
+    const forecast = data.rainfallNowcast.forecast.value!;
+    forecast.periods.forEach((period, i) => {
+      period.periodStartAt = new Date(Date.parse(published) + i * 1_800_000).toISOString();
+      period.periodEndAt = new Date(Date.parse(published) + (i + 1) * 1_800_000).toISOString();
+    });
+    forecast.coverageEndAt = forecast.periods[3].periodEndAt;
+    forecast.remainingCoverageMinutes = 104;
+    data.weather.rainfallMm.value = 1;
+    data.weather.rainfallScope = { validDistricts: 18, wetDistricts: ["sai-kung"] };
+    data.weather.temperatureC.value = 21;
+    data.weather.humidityPercent.value = 91;
+    data.weather.conditionIcons.value = data.weather.icons = [70];
+    Object.assign(data.weather.uvIndex, { status: "notApplicable", value: null, publishedAt: null, rawPublishedAt: null });
+    data.aqhi.aqhi.value = { value: 4, display: "4" };
+    data.aqhi.healthRisk = "Moderate";
+    return data;
+  });
+  await page.goto("/");
+  for (const [name, score, action] of [["外出","9","留意路滑"],["跑步或騎車","6","留意路滑"],["晾衣","5","通風晾衣"]]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.locator("main")).toHaveAttribute("data-scene", "clear");
+    await expect(page.locator(".showers")).toHaveCount(0);
+    await page.locator(".signal").click();
+    await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", score);
+    await expect(page.locator(".actions")).toContainText(action);
+    await expect(page.locator(".actions")).not.toContainText("傘");
+    await expect(page.locator(".rain-title")).toContainText("預計無雨至 21:36");
+    await expect(page.locator(".rain-key summary")).toContainText("各區最高 1 毫米");
+    await page.keyboard.press("Escape");
   }
 });
 

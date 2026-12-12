@@ -335,6 +335,24 @@ describe("香港天文台格點降雨 CSV", () => {
 });
 
 describe("降雨臨近預報時間語義", () => {
+  it("全港有雨範圍按每區最高有效雨量排列，同一區不重複計算", () => {
+    const rows = DISTRICTS.flatMap(({ id, center }) =>
+      ENDINGS.map((ending, index) => {
+        const mm = id === "wan-chai" ? 0.5 : id === "sha-tin" && index === 3 ? 3 : 0.49;
+        return csdiRow(ending, mm, center.latitude, center.longitude);
+      }),
+    );
+    const snapshot = expectSnapshot([HEADER, ...rows].join("\n"));
+    const now = new Date("2026-07-30T09:20:00.000Z");
+    const result = normalizeRainfallNowcast(snapshot, "hong-kong", now.toISOString(), now);
+    expect(result.forecast.value?.rainfallScope).toEqual({
+      validDistricts: 18,
+      wetDistricts: ["sha-tin", "wan-chai"],
+    });
+    expect(normalizeRainfallNowcast(snapshot, "wan-chai", now.toISOString(), now)
+      .forecast.value?.rainfallScope).toBeUndefined();
+  });
+
   it("保留進行中半小時的原始區間和雨量，並計算剩餘 96 分鐘覆蓋", () => {
     const snapshot = expectSnapshot(csvForPoint([0.7, 0, 8, 0]));
     const normalized = normalizeRainfallNowcast(

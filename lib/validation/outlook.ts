@@ -12,7 +12,7 @@ import {
 } from "@/lib/api/endpoints";
 import { RAINFALL_NOWCAST_SIGNAL_MM } from "@/lib/domain/outlook";
 import { OUTLOOK_NUMERIC_RANGES } from "@/lib/domain/outlook";
-import { LOCATIONS } from "@/lib/location/districts";
+import { DISTRICTS, isDistrictId, LOCATIONS } from "@/lib/location/districts";
 import { classifyOverallStatus } from "@/lib/outlook/status";
 import { expectedHealthRisk } from "@/lib/validation/aqhi";
 import { isRecord } from "@/lib/validation/common";
@@ -154,6 +154,20 @@ function hasMatchingAqhiHealthRisk(
 
   const expected = expectedHealthRisk(metric.value.value);
   return expected !== undefined && healthRisk === expected;
+}
+
+function validRainfallScope(scope: unknown, hasRain: boolean, wholeGrid = false): boolean {
+  if (!isRecord(scope)) return false;
+  const { validDistricts, wetDistricts } = scope;
+  return (
+    isFiniteNumber(validDistricts) && Number.isInteger(validDistricts) &&
+    validDistricts > 0 && validDistricts <= DISTRICTS.length &&
+    (!wholeGrid || validDistricts === DISTRICTS.length) &&
+    isStringArray(wetDistricts) && wetDistricts.every(isDistrictId) &&
+    wetDistricts.length <= validDistricts &&
+    new Set(wetDistricts).size === wetDistricts.length &&
+    (wetDistricts.length > 0) === hasRain
+  );
 }
 
 function isRainfallNowcastValue(
@@ -386,6 +400,16 @@ export function isOutlookPayload(value: unknown): value is OutlookPayload {
     aqhi.source,
     rainfallNowcast.source,
   ];
+  const territory = value.location.id === "hong-kong";
+  const forecastScope = rainfallNowcast.forecast.value?.rainfallScope;
+  if (weather.rainfallScope !== undefined && (
+    !territory || weather.rainfallMm.status !== "fresh" ||
+    !validRainfallScope(weather.rainfallScope, (weather.rainfallMm.value ?? 0) > 0)
+  )) return false;
+  if (forecastScope !== undefined && (
+    !territory || rainfallNowcast.forecast.status !== "fresh" ||
+    !validRainfallScope(forecastScope, !!rainfallNowcast.forecast.value?.firstRainWindow, true)
+  )) return false;
   return (
     value.status === classifyOverallStatus(sources) &&
     nestedSources.every((source) => {

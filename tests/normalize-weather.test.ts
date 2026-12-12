@@ -37,6 +37,7 @@ describe("normalizeWeather", () => {
       rawPublishedAt: "2026-07-14T19:45:00+08:00",
       publishedAt: "2026-07-14T11:45:00.000Z",
     });
+    expect(result.rainfallScope).toBeUndefined();
     expect(result.temperatureC).toMatchObject({
       status: "fresh",
       value: 27.6,
@@ -123,6 +124,10 @@ describe("normalizeWeather", () => {
           { place: "中西區", max: 2 },
           { place: "東區", min: 9 },
           { place: "沙田", max: 7 },
+          { place: "沙田區", max: 6 },
+          { place: "灣仔", max: 0 },
+          { place: "未知地區", max: 10 },
+          { place: "觀塘", max: 501 },
         ],
         endTime: "2026-07-14T19:45:00+08:00",
       },
@@ -152,6 +157,10 @@ describe("normalizeWeather", () => {
     expect(result.rainfallMm).toMatchObject({
       value: 7,
       place: "十八區最高",
+    });
+    expect(result.rainfallScope).toEqual({
+      validDistricts: 3,
+      wetDistricts: ["sha-tin", "central-and-western"],
     });
     expect(result.temperatureC).toMatchObject({
       value: 29,

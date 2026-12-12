@@ -48,12 +48,14 @@ export interface ScoringInput {
   generatedAt: string;
   location: { id: LocationId; label: string };
   rainfallMm: Evidence<number>;
+  rainIcon?: boolean;
   rainfallNowcast: Evidence<RainfallNowcastValue>;
   temperatureC: Evidence<number>;
   humidityPercent: Evidence<number>;
   uvIndex: Evidence<number>;
   aqhi: Evidence<AqhiScoreValue>;
   forecastDescription: Evidence<string>;
+  forecastPeriod?: string | null;
   warnings: Evidence<ActiveWarning[]>;
   /** False when one or more warning entries could not be validated. */
   warningsConfirmed: boolean;
@@ -78,11 +80,21 @@ export interface IgnoredFactor {
 
 export type Verdict = "suitable" | "prepare" | "avoid" | "unavailable";
 
+export interface Advice {
+  kind: "warning" | "delay" | "check" | "routine" | "umbrella" | "slippery"
+    | "shorten" | "dry" | "heat" | "cold" | "rest" | "air" | "uv";
+  label: string;
+  text: string;
+}
+
 export interface ScoringResult {
   score: number | null;
   verdict: Verdict;
   verdictLabel: string;
   summary: string;
+  actions: Advice[];
+  rainForecastAvailable: boolean;
+  rainNotice?: string;
   recommendations: string[];
   factors: ScoreFactor[];
   ignoredFactors: IgnoredFactor[];

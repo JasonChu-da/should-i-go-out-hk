@@ -1,4 +1,5 @@
 import type { NormalizedMetric, OutlookPayload } from "@/lib/domain/outlook";
+import { findHighestPriorityWeatherIcon } from "@/lib/weather-scene/weather-icon-map";
 import type {
   ActiveWarning,
   Evidence,
@@ -22,6 +23,8 @@ function metricToEvidence<T>(metric: NormalizedMetric<T>): Evidence<T> {
 }
 
 export function toScoringInput(payload: OutlookPayload): ScoringInput {
+  const icons = payload.weather.conditionIcons;
+  const icon = icons.status === "fresh" && icons.value ? findHighestPriorityWeatherIcon(icons.value) : null;
   const warningEvidence: Evidence<ActiveWarning[]> =
     payload.warnings.source.status === "ok"
       ? {
@@ -50,6 +53,7 @@ export function toScoringInput(payload: OutlookPayload): ScoringInput {
       label: payload.location.label,
     },
     rainfallMm: metricToEvidence(payload.weather.rainfallMm),
+    rainIcon: icon?.scene === "rain" || icon?.scene === "storm",
     rainfallNowcast: metricToEvidence(
       payload.rainfallNowcast.forecast,
     ),
@@ -58,6 +62,7 @@ export function toScoringInput(payload: OutlookPayload): ScoringInput {
     uvIndex: metricToEvidence(payload.weather.uvIndex),
     aqhi: metricToEvidence(payload.aqhi.aqhi),
     forecastDescription: metricToEvidence(payload.forecast.description),
+    forecastPeriod: payload.forecast.forecastPeriod,
     warnings: warningEvidence,
     warningsConfirmed:
       payload.warnings.source.status === "ok" &&

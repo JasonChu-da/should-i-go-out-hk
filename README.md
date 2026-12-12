@@ -15,7 +15,7 @@
 - 可在 Android／Chrome 安裝成 standalone PWA；iPhone Safari 會提供一次簡短的「加入主畫面」指引。
 - 離線時不顯示或保存舊天氣、評分或位置，只提供清楚的離線狀態、最新官方資料時間及重新連線出口。
 - 嚴重警告覆蓋一般分數；警告未確認或相關資料不足時限制結論信心。
-- 全頁天氣背景只按 fresh 天文台圖示、所選地區即時雨量、結構化警告及香港時間決定；未來降雨不會令背景假裝現在正在下雨，資料不足或過時時使用 neutral 靜態背景。
+- 雨景按有效天文台圖示、當前半小時雨勢及警告判斷。過去一小時雨量或稍後雨勢都不會單獨觸發雨景。歷史微雨提醒路況，稍後有雨即使沒有扣分也可提示備傘。詳見[決策邏輯 2.0](docs/DECISIONS.md#d-056決策邏輯-202026-12-13)。
 - 支援 `prefers-reduced-motion` 及「動態背景：開／關」；localStorage 只保存下方列明的非敏感偏好及公開時間 metadata，不儲存位置或天氣 payload。
 
 ## 資料流程與架構
@@ -77,7 +77,7 @@ Service worker 只在 production build 註冊，避免開發時把變動中的 N
 - iPhone Safari：點工具列的「分享」，再選「加入主畫面」。已從主畫面以 standalone 模式開啟或已關閉提示時，網站不會重複顯示指引。
 - 正式網址必須使用 HTTPS；localhost 只供開發及自動測試。
 - Service worker 只離線保存自包含離線頁、版本化品牌圖示及成功的同源 Next.js 靜態資源。導航／SSR HTML、`/api/`、錯誤回應、天氣 payload、地區及定位資料不會寫入 Cache Storage。
-- 網絡中斷或資料服務失敗時，所有舊天氣數值、警告、建議、評分及資料驅動背景都會停止 render。重新連線後會實際重抓 `/api/outlook`，只有有效資料返回才恢復結果。
+- 網絡中斷時清除舊判斷，重新連線後會重新請求 `/api/outlook`。前景每五分鐘更新，返回頁面立即核對時效。背景更新失敗只保留仍有效的讀數，顯示重試入口。各來源獨立過期。
 - 每次修改 `public/sw.js`、`public/offline.html` 或 service worker 的 core allowlist，都必須同步遞增 `CACHE_VERSION`，避免 installing worker 改寫 active worker 的 cache。
 
 開發環境另有 `http://localhost:3000/scene-preview`，可人工切換 clear、cloudy、overcast、rain、heavy rain、storm、hot、neutral 及日／夜色調。此 route 在 production 直接回傳 404。

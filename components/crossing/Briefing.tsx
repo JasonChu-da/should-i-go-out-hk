@@ -1,4 +1,5 @@
-import type { OutlookPayload, NormalizedMetric } from "@/lib/domain/outlook";
+import { RAINFALL_NOWCAST_SIGNAL_MM, type OutlookPayload, type NormalizedMetric, type RainfallScope } from "@/lib/domain/outlook";
+import { DISTRICTS, getDistrictById } from "@/lib/location/districts";
 import type { ActivityMode, ScoringResult } from "@/lib/scoring/types";
 import { formatHktDateTime, formatHktTime, translateAqhiRisk, uvRisk } from "@/lib/presentation/format";
 import { Actions } from "./Actions";
@@ -14,6 +15,10 @@ const answer = {
 export function decision(mode: ActivityMode, result: ScoringResult) {
   const { verdict } = result;
   if (verdict === "unavailable") return "暫難判斷";
+  if (result.factors.some(f => f.id === "warning-WTMW")) return "遠離岸邊";
+  if (verdict === "suitable" && !result.rainForecastAvailable) {
+    return mode === "laundry" ? "先查雨勢" : "目前適合";
+  }
   return answer[mode][verdict === "suitable" ? 0 : verdict === "prepare" ? 1 : 2];
 }
 
@@ -21,6 +26,16 @@ function reading<T>(metric: NormalizedMetric<T>, value: string) {
   if (metric.status === "notApplicable") return "不適用";
   if (metric.status === "stale") return "已過時";
   return metric.status === "fresh" && metric.value !== null ? value : "缺資料";
+}
+
+function rainCoverage(scope: RainfallScope, forecast: boolean) {
+  const { wetDistricts, validDistricts } = scope;
+  const places = wetDistricts.slice(0, 3).map(id => getDistrictById(id)?.nameTc).join("、");
+  return <p>
+    {forecast ? "預報期間" : "過去一小時"}有 {wetDistricts.length}／{validDistricts} 區{forecast ? "預計有雨" : "錄得雨量"}
+    {places && `（${places}${wetDistricts.length > 3 ? "等" : ""}）`}。
+    {validDistricts < DISTRICTS.length && "部分地區缺資料，只計有讀數的地區。"}
+  </p>;
 }
 
 export function Briefing({ data, result, mode, retry }: {
@@ -32,6 +47,13 @@ export function Briefing({ data, result, mode, retry }: {
   const periods = prediction?.periods.filter(p => Date.parse(p.periodEndAt) > Date.parse(data.generatedAt)) ?? [];
   const peak = Math.max(0, ...periods.map(p => p.rainfallMm));
   const rainWindow = prediction?.firstRainWindow;
+  const expectedRain = peak >= RAINFALL_NOWCAST_SIGNAL_MM;
+  const scope = prediction?.rainfallScope;
+  const observed = weather.rainfallMm;
+  const observedLabel = "過去一小時 · " + reading(observed,
+    (data.location.localized ? "" : "各區最高 ") + observed.value + " 毫米");
+  const observedScope = observed.status === "fresh" && weather.rainfallScope
+    ? rainCoverage(weather.rainfallScope, false) : null;
   const signals = [
     ["氣溫", reading(weather.temperatureC, weather.temperatureC.value + "°")],
     ["濕度", reading(weather.humidityPercent, weather.humidityPercent.value + "%")],
@@ -49,7 +71,7 @@ export function Briefing({ data, result, mode, retry }: {
     </header>
     {warnings.items.filter(item => item.actionCode !== "CANCEL").map(item => <p key={item.code} className="hazard">{item.name} {item.type !== item.name && item.type} {item.updateTime && formatHktTime(item.updateTime)}</p>)}
     {warnings.source.status !== "ok" || !warnings.isSnapshotComplete ? <p className="hazard">未能核實全部警告，請查閱天文台。</p> : null}
-    <Actions key={mode} mode={mode} result={result}/>
+    <Actions key={mode + (result.actions.find(a => a.kind === "warning")?.text ?? "")} mode={mode} result={result}/>
     <dl className="readings">
       {signals.map(([name, value, risk]) => <div key={name}>
         <dt>{name}</dt>
@@ -59,8 +81,10 @@ export function Briefing({ data, result, mode, retry }: {
     <section className="rainfall" aria-label="雨量">
       {prediction && periods.length ? <>
         <div className="rain-title">
-          <SymbolIcon name={peak ? "rain" : "drop"}/>
-          <h3>{peak ? (data.location.localized ? "預計有雨" : "部分地區有雨") : "預計無雨"}</h3>
+          <SymbolIcon name={expectedRain ? "rain" : "drop"}/>
+          <h3>{expectedRain
+            ? data.location.localized ? "預計有雨" : scope ? `${scope.wetDistricts.length} 區預計有雨` : "部分地區有雨"
+            : result.rainNotice ? "格點未見雨勢" : peak > 0 ? "未見明顯雨勢" : "預計無雨"}</h3>
           <span>{peak > 0 ? "毫米／半小時" : "至 " + formatHktTime(prediction.coverageEndAt)}</span>
         </div>
         <ol className="timeline" aria-label="每半小時預測雨量">
@@ -74,20 +98,25 @@ export function Briefing({ data, result, mode, retry }: {
           {periods.map(p => <span key={p.periodStartAt}>{formatHktTime(p.periodStartAt)}</span>)}
           <span>{formatHktTime(prediction.coverageEndAt)}</span>
         </div>
+        {result.rainNotice && <p>{result.rainNotice}</p>}
         <details className="rain-key">
-          <summary>過去一小時 · {reading(weather.rainfallMm, weather.rainfallMm.value + " 毫米")}</summary>
+          <summary>{observedLabel}</summary>
+          {observedScope}
+          {scope && rainCoverage(scope, true)}
           {rainWindow && <p>{data.location.localized ? data.location.label : "香港部分地區"} · {formatHktTime(prediction.periods[rainWindow.firstPeriodIndex].periodStartAt)} 至 {formatHktTime(prediction.periods[rainWindow.lastPeriodIndex].periodEndAt)} 有雨訊號</p>}
-          <p>{data.location.localized ? "附近格點" : "十八區代表格點最高值"}，每段為完整半小時的預測總量，包含該段已過去的時間。</p>
+          <p>預報還有 {prediction.remainingCoverageMinutes} 分鐘。{data.location.localized ? "採用附近格點。" : "每段取十八區代表格點最高值，各段可能來自不同地區。"}半小時預測達 {RAINFALL_NOWCAST_SIGNAL_MM} 毫米視為有雨訊號。{periods[0].isPartiallyElapsed && "首段已開始，雨量包括已過去的時間。"}</p>
         </details>
       </> : <>
         <p>短時預報{reading(next, "")}，未計入判斷。</p>
-        <p>過去一小時 · {reading(weather.rainfallMm, weather.rainfallMm.value + " 毫米")}</p>
+        <p>{observedLabel}</p>
+        {observedScope}
       </>}
     </section>
     <details>
       <summary>判斷依據</summary>
       {result.factors.length ? result.factors.map(f => <p key={f.id}>{f.detail}</p>) : <p>{result.summary}</p>}
       {result.ignoredFactors.map(f => <p key={f.id}>{f.label}未計入 · {f.message}</p>)}
+      {aqhi.aqhi.status === "fresh" && aqhi.aqhi.place && <p>空氣風險採用{aqhi.aqhi.place}的讀數。</p>}
       <p>{data.location.note}</p>
     </details>
     {data.status === "partial" && <button className="again" onClick={retry}><SymbolIcon name="refresh"/>再查一次</button>}

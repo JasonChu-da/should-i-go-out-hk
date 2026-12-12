@@ -47,7 +47,7 @@ const WARNING_SCENE_RULES: Readonly<Partial<Record<string, WarningSceneRule>>> =
     TC8SW: { scene: "storm", precipitation: "heavy", severity: "danger", reason: "八號熱帶氣旋警告信號現正生效。", priority: 990 },
     TC3: { scene: "storm", precipitation: "none", severity: "caution", reason: "三號強風信號現正生效。", priority: 880 },
     TC1: { scene: "storm", precipitation: "none", severity: "caution", reason: "一號戒備信號現正生效。", priority: 860 },
-    WTMW: { scene: "storm", precipitation: "heavy", severity: "danger", reason: "海嘯警告現正生效。", priority: 1000 },
+    WTMW: { scene: "storm", precipitation: "none", severity: "danger", reason: "海嘯警告現正生效。", priority: 1000 },
     WMSGNL: { scene: "storm", precipitation: "none", severity: "caution", reason: "強烈季候風信號現正生效。", priority: 850 },
     WFNTSA: { scene: "storm", precipitation: "medium", severity: "caution", reason: "新界北部水浸特別報告現正生效。", priority: 870 },
     WL: { scene: "storm", precipitation: "none", severity: "caution", reason: "山泥傾瀉警告現正生效。", priority: 840 },
@@ -112,14 +112,6 @@ function currentNowcastPeriod(
       );
     }) ?? null
   );
-}
-
-function freshRainfallPrecipitation(
-  metric: NormalizedMetric<number>,
-): WeatherPrecipitation {
-  return metric.status === "fresh" && metric.value !== null
-    ? precipitationForRainfall(metric.value)
-    : "none";
 }
 
 function freshNowcastPrecipitation(
@@ -203,7 +195,12 @@ function deriveWeatherSceneInternal(
     return neutral(period, "官方天氣資料目前不可用。");
   }
 
-  const { conditionIcons, rainfallMm, temperatureC } = weatherData.weather;
+  const { conditionIcons, temperatureC } = weatherData.weather;
+  // An hourly accumulation cannot establish whether it is still raining.
+  const nowcastPrecipitation = freshNowcastPrecipitation(
+    weatherData.rainfallNowcast.forecast,
+    weatherData.generatedAt,
+  );
   const warningSourceUsable = weatherData.warnings.source.status === "ok";
   const warningRule = warningSourceUsable
     ? highestPriorityWarning(weatherData.warnings.items)
@@ -215,7 +212,7 @@ function deriveWeatherSceneInternal(
       period,
       precipitation: strongestPrecipitation(
         warningRule.precipitation,
-        freshRainfallPrecipitation(rainfallMm),
+        nowcastPrecipitation,
       ),
       severity: warningRule.severity,
       animationEnabled: true,
@@ -238,7 +235,7 @@ function deriveWeatherSceneInternal(
       period,
       precipitation: strongestPrecipitation(
         iconRule.precipitation,
-        freshRainfallPrecipitation(rainfallMm),
+        nowcastPrecipitation,
       ),
       severity: iconRule.severity,
       animationEnabled: true,
@@ -246,22 +243,6 @@ function deriveWeatherSceneInternal(
     };
   }
 
-  const rainfallPrecipitation = freshRainfallPrecipitation(rainfallMm);
-  if (rainfallPrecipitation !== "none") {
-    return {
-      scene: "rain",
-      period,
-      precipitation: rainfallPrecipitation,
-      severity: rainfallPrecipitation === "heavy" ? "caution" : "normal",
-      animationEnabled: true,
-      reason: `所選地區過去一小時錄得 ${rainfallMm.value} 毫米雨量。`,
-    };
-  }
-
-  const nowcastPrecipitation = freshNowcastPrecipitation(
-    weatherData.rainfallNowcast.forecast,
-    weatherData.generatedAt,
-  );
   if (nowcastPrecipitation !== "none") {
     return {
       scene: "rain",
@@ -321,5 +302,5 @@ function deriveWeatherSceneInternal(
     };
   }
 
-  return neutral(period, "沒有新鮮的天氣圖示、即時雨量或當前短時降雨訊號。");
+  return neutral(period, "沒有可用的天氣圖示或當前短時降雨訊號。");
 }

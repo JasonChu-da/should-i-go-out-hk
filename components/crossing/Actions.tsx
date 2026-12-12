@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ActivityMode, ScoringResult } from "@/lib/scoring/types";
-import { SymbolIcon, type Mark } from "./Symbol";
+import { actionMark, SymbolIcon } from "./Symbol";
 
 const illustrations = {
   lungs: <>
@@ -32,36 +32,19 @@ const illustrations = {
   </g>,
 };
 
-type Art = keyof typeof illustrations | Mark;
-
-function cue(id: string | undefined, mode: ActivityMode): [Art, string] {
-  switch (id) {
-    case "aqhi": return ["lungs", "減少劇烈活動"];
-    case "temperature": return ["bottle", "補水"];
-    case "uv": return ["shade", "防曬"];
-    case "rain-risk": return mode === "laundry" ? ["home", "室內晾"] : ["rain", "帶傘"];
-    case "heat-humidity": return ["clock", "避暑休息"];
-    case "humidity": return mode === "laundry" ? ["air", "通風晾衣"] : ["clock", "多休息"];
-    case "incomplete-evidence": return ["refresh", "稍後再查"];
-    case undefined: return [mode, "照常安排"];
-    default: return ["caution", "查警告"];
-  }
-}
-
 export function Actions({ mode, result }: { mode: ActivityMode; result: ScoringResult }) {
   const [selected, select] = useState<string | null>(() =>
-    result.factors.find(f => f.id.startsWith("warning-"))?.recommendation ?? null);
+    result.actions.find(a => a.kind === "warning")?.text ?? null);
   const expanded = result.recommendations.includes(selected ?? "") ? selected : null;
   return <>
     <div className="actions">
-      {result.recommendations.map(text => {
-        const factor = result.factors.find(f => f.recommendation === text);
-        const [art, label] = cue(result.verdict === "unavailable" ? "incomplete-evidence" : factor?.id, mode);
+      {result.actions.map(({ kind, label, text }) => {
+        const art = actionMark(kind, mode);
         return <button key={text} className="action" aria-expanded={text === expanded}
           onClick={() => select(text === expanded ? null : text)}>
           {art in illustrations
             ? <svg viewBox="0 0 72 72" aria-hidden="true">{illustrations[art as keyof typeof illustrations]}</svg>
-            : <SymbolIcon name={art as Mark}/>}
+            : <SymbolIcon name={art}/>}
           {label}
         </button>;
       })}

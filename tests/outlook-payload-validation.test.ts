@@ -10,6 +10,32 @@ describe("browser outlook payload boundary", () => {
     expect(isOutlookPayload(payload)).toBe(true);
   });
 
+  it("validates district coverage against the selected location and rain signal", () => {
+    const territory = buildOutlookFixture("hong-kong");
+    const scope = { validDistricts: 2, wetDistricts: ["sha-tin"] as const };
+    const withScope = (rainfallScope: unknown) => ({
+      ...territory,
+      weather: {
+        ...territory.weather,
+        rainfallMm: { ...territory.weather.rainfallMm, value: 1 },
+        rainfallScope,
+      },
+    });
+    expect(isOutlookPayload(withScope(scope))).toBe(true);
+    expect(isOutlookPayload({ ...withScope(scope), location: payload.location })).toBe(false);
+    for (const wetDistricts of [[], ["unknown"], ["sha-tin", "sha-tin"], ["sha-tin", "wan-chai", "eastern"]]) {
+      expect(isOutlookPayload(withScope({ ...scope, wetDistricts }))).toBe(false);
+    }
+    for (const validDistricts of [0, 1.5, 19]) {
+      expect(isOutlookPayload(withScope({ ...scope, validDistricts }))).toBe(false);
+    }
+    const nowcast = territory.rainfallNowcast.forecast.value!;
+    nowcast.rainfallScope = { validDistricts: 18, wetDistricts: [] };
+    expect(isOutlookPayload(territory)).toBe(true);
+    nowcast.rainfallScope.wetDistricts.push("sha-tin");
+    expect(isOutlookPayload(territory)).toBe(false);
+  });
+
   it("rejects a truncated response before React rendering", () => {
     expect(isOutlookPayload({ ...payload, weather: undefined })).toBe(false);
     expect(

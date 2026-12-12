@@ -241,7 +241,7 @@ export function buildRainfallNowcastSnapshot(
   });
 }
 
-function analyzePeriods(
+export function analyzePeriods(
   snapshotPeriods: readonly [
     RainfallSnapshotPeriod,
     RainfallSnapshotPeriod,
@@ -376,6 +376,21 @@ export function normalizeRainfallNowcast(
     now,
     maxAge: FRESHNESS_THRESHOLDS_MS.rainfallNowcast,
   });
+  if (locationId === "hong-kong" && forecast.status === "fresh" && forecast.value) {
+    const peaks = DISTRICTS.map(({ id }) => ({
+      id,
+      peak: Math.max(...snapshot.byDistrict[id].periods
+        .filter(period => Date.parse(period.periodEndAt) > now.getTime())
+        .map(period => period.rainfallMm)),
+    }));
+    forecast.value.rainfallScope = {
+      validDistricts: peaks.length,
+      wetDistricts: peaks
+        .filter(({ peak }) => peak >= RAINFALL_NOWCAST_SIGNAL_MM)
+        .sort((a, b) => b.peak - a.peak)
+        .map(({ id }) => id),
+    };
+  }
   const source = createSourceMeta(
     {
       id: "rainfallNowcast",

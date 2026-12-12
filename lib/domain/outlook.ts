@@ -1,4 +1,4 @@
-import type { LocationId } from "@/lib/location/districts";
+import type { DistrictId, LocationId } from "@/lib/location/districts";
 
 export type MetricStatus =
   | "fresh"
@@ -60,9 +60,16 @@ export interface SourceMeta {
   issues: string[];
 }
 
+export interface RainfallScope {
+  validDistricts: number;
+  /** Each affected district once, in descending order of peak rainfall. */
+  wetDistricts: DistrictId[];
+}
+
 export interface NormalizedWeather {
   conditionIcons: NormalizedMetric<number[]>;
   rainfallMm: NormalizedMetric<number>;
+  rainfallScope?: RainfallScope;
   temperatureC: NormalizedMetric<number>;
   humidityPercent: NormalizedMetric<number>;
   uvIndex: NormalizedMetric<number>;
@@ -117,6 +124,7 @@ export interface RainfallNowcastPeriod {
 }
 
 export interface RainfallNowcastValue {
+  rainfallScope?: RainfallScope;
   periods: readonly [
     RainfallNowcastPeriod,
     RainfallNowcastPeriod,

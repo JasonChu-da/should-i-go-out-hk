@@ -1,6 +1,9 @@
-import type { ActivityMode, ScoringResult } from "@/lib/scoring/types";
+import type { ActivityMode, Advice, ScoringResult } from "@/lib/scoring/types";
 
 const paths = {
+  slippery: <path d="M3 12 7 4l5 2-1 5 8 3q3 1 2 4H3Zm0 10 4-1 4 1 5-1 5 1M5 15h12"/>,
+  coat: <path d="m9 3-5 3-3 11 4 1 2-7v10h10V11l2 7 4-1-3-11-5-3-3 5ZM12 8v13"/>,
+
   drop: <path d="M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13ZM9 15q0 2 2 3"/>,
   place: <><path d="M12 22C9 19 4.5 14 4.5 9a7.5 7.5 0 1 1 15 0c0 5-4.5 10-7.5 13Z"/><circle cx="12" cy="9" r="2.6"/></>,
   down: <path d="m6 9 6 6 6-6"/>,
@@ -33,23 +36,20 @@ export function SymbolIcon({ name }: { name: Mark }) {
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 
+const marks: Record<Exclude<Advice["kind"], "routine">, Mark> = {
+  warning: "caution", delay: "home", check: "refresh", umbrella: "rain",
+  slippery: "slippery", shorten: "clock", dry: "air", heat: "bottle",
+  cold: "coat", rest: "clock", air: "lungs", uv: "shade",
+};
+
+export function actionMark(kind: Advice["kind"], mode: ActivityMode): Mark {
+  return kind === "routine" ? mode : marks[kind];
+}
+
 export function packingList(result: ScoringResult, mode: ActivityMode): Mark[] {
   if (result.verdict === "unavailable") return ["refresh"];
-  const marks = new Set<Mark>();
-  if (result.verdict === "avoid") return ["home"];
-  for (const factor of result.factors) {
-    switch (factor.id) {
-      case "rain-risk": marks.add(mode === "laundry" ? "home" : "rain"); break;
-      case "temperature":
-      case "heat-humidity": marks.add("bottle"); break;
-      case "humidity": marks.add(mode === "laundry" ? "air" : "clock"); break;
-      case "uv": marks.add("shade"); break;
-      case "aqhi": marks.add("lungs"); break;
-      case "incomplete-evidence": marks.add("refresh"); break;
-      default: marks.add("caution");
-    }
-  }
-  return [...marks].slice(0, 3);
+  if (result.verdict === "avoid") return [result.actions[0]?.kind === "warning" ? "caution" : "home"];
+  return [...new Set(result.actions.filter(a => a.kind !== "routine").map(a => actionMark(a.kind, mode)))];
 }
 
 export function Lamp({ verdict, mode }: { mode: ActivityMode; verdict: ScoringResult["verdict"] }) {

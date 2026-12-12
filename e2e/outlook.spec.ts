@@ -293,12 +293,13 @@ test("Weather Scene Preview 可驗收全部 21 個背景狀態", async ({ page }
 });
 
 test("首屏只留地區、時間與氣溫；點燈可核對完整來源", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-12T19:38:00+08:00"));
   const assets: string[] = [];
   page.on("request", request => assets.push(request.url()));
   await openSuccessfulHomepage(page);
   expect(assets.some(url => url.includes("/weather/scenes/") || url.includes("-v1.png"))).toBe(false);
   await expect(page.locator(".conditions")).toContainText("30°");
-  await expect(page.locator("time")).toHaveText("13:55");
+  await expect(page.locator("time")).toHaveText("19:38");
   await expect(page.locator(".kit svg")).toHaveCount(3);
   await expect(page.locator(".crossing")).toHaveAttribute("data-verdict", "prepare");
   await expectNoA11yViolations(page);
@@ -315,9 +316,16 @@ test("首屏只留地區、時間與氣溫；點燈可核對完整來源", async
   await expect(page.locator(".readings dt")).toHaveCount(4);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "數據與來源" }).click();
-  await expect(page.locator("#sources summary")).toBeInViewport();
+  await expect(page.locator("#sources")).not.toHaveAttribute("open", "");
+  await page.locator("#sources summary").click();
   await expect(page.locator(".source a")).toHaveCount(5);
   await expect(page.locator(".source").first()).toContainText("擷取");
+  await page.locator(".source").last().scrollIntoViewIfNeeded();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "數據與來源" }).click();
+  await expect(page.locator(".brief details[open]")).toHaveCount(0);
+  await expect(page.locator(".answer")).toBeInViewport();
+  expect(await page.locator(".brief").evaluate(node => node.scrollTop)).toBe(0);
   await expectNoA11yViolations(page);
 });
 
@@ -408,6 +416,24 @@ test("選區及詳情可按背景或 Escape 關閉，背景控制項不可聚焦
     await page.mouse.click(2, 2);
     await expect(page.getByRole("dialog")).toHaveCount(0);
   }
+});
+
+test("本機時鐘跨分鐘更新，換區圖示過時仍保留維港動態", async ({ page }) => {
+  await page.clock.install({ time: new Date("2026-12-12T19:38:00+08:00") });
+  await mockOutlookApi(page, id => {
+    const data = buildOutlookFixture(id);
+    return id === "kwun-tong" ? withStaleIconFreshObservedRain(data, 0) : data;
+  });
+  await page.goto("/");
+  await expect(page.locator("time")).toHaveText("19:38");
+  await page.clock.fastForward(60000);
+  await expect(page.locator("time")).toHaveText("19:39");
+  await page.locator(".place").click();
+  await page.getByRole("button", { name: "觀塘" }).click();
+  await expect(page.locator("main")).toHaveAttribute("data-outlook-state", "ready");
+  await expect(page.locator("main")).toHaveAttribute("data-scene", "neutral");
+  await expect(page.locator(".ferry")).toHaveCSS("animation-play-state", "running");
+  await expect(page.locator(".showers")).toHaveCount(0);
 });
 
 test("新鮮觀測可蓋過過時圖示，換區清除雨線", async ({page}) => {

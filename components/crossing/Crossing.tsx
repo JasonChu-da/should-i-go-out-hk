@@ -9,7 +9,7 @@ import { latestPublishedAt, timestampValue } from "@/lib/outlook/publication-tim
 import { toScoringInput } from "@/lib/outlook/scoring-input";
 import { scoreOutlook } from "@/lib/scoring/score";
 import type { ActivityMode } from "@/lib/scoring/types";
-import { formatHktTime, formatHktDateTime } from "@/lib/presentation/format";
+import { formatHktDateTime } from "@/lib/presentation/format";
 import { deriveWeatherScene } from "@/lib/weather-scene/derive-weather-scene";
 import type { WeatherPeriod } from "@/lib/weather-scene/types";
 import { Briefing, activity, decision } from "./Briefing";
@@ -107,6 +107,33 @@ function useOutlook() {
   return { state, location, choose, denied: denied && !manual, lastTime, retry: () => setAttempt(n => n + 1) };
 }
 
+// Mounted only after the browser has received its first outlook.
+function DeviceClock() {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    let timer: number;
+    function sync() {
+      window.clearTimeout(timer);
+      const current = new Date();
+      setNow(current);
+      timer = window.setTimeout(sync, 60000 - current.getTime() % 60000);
+    }
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("pageshow", sync);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("pageshow", sync);
+    };
+  }, []);
+
+  const hours = String(now.getHours()).padStart(2, "0");
+  const minutes = String(now.getMinutes()).padStart(2, "0");
+  return <time dateTime={now.toISOString()}>{hours}:{minutes}</time>;
+}
+
 export default function Crossing({ period }: { period: WeatherPeriod }) {
   const { state, location, choose, denied, lastTime, retry } = useOutlook();
   const [mode, setMode] = useState<ActivityMode>("general");
@@ -117,23 +144,16 @@ export default function Crossing({ period }: { period: WeatherPeriod }) {
   const result = useMemo(() => data && scoreOutlook(toScoringInput(data), mode), [data, mode]);
   const scene = useMemo(() => deriveWeatherScene(data, period), [data, period]);
   const place = places.find(p => p.id === location) ?? HONG_KONG_WIDE;
-  const time = data && latestPublishedAt(data);
   const temp = data?.weather.temperatureC;
   const failed = state === "offline" || state === "unavailable";
   function show() {
-    briefing.current?.showModal();
-    briefing.current?.scrollTo(0, 0);
+    const dialog = briefing.current;
+    if (!dialog) return;
+    dialog.querySelectorAll("details[open]").forEach(section => section.removeAttribute("open"));
+    dialog.showModal();
+    dialog.scrollTop = 0;
   }
 
-  function showSources() {
-    show();
-    const sources = briefing.current?.querySelector<HTMLDetailsElement>("#sources");
-    if (sources) {
-      sources.open = true;
-      sources.querySelector("summary")?.focus();
-      sources.scrollIntoView({ block: "start" });
-    }
-  }
   const marks = result ? packingList(result, mode) : [];
   const warning = data?.warnings;
   const unavailable = warning && (warning.source.status !== "ok" || !warning.isSnapshotComplete);
@@ -163,7 +183,7 @@ export default function Crossing({ period }: { period: WeatherPeriod }) {
 
   return <main className="crossing" data-outlook-state={typeof state === "string" ? state : "ready"}
     data-scene={scene.scene} data-period={scene.period} data-verdict={result?.verdict}>
-    <Waterfront scene={scene} motion={moving && scene.animationEnabled}/>
+    <Waterfront scene={scene} motion={moving}/>
     <header className="rail">
       <button className="glass place" onClick={() => picker.current?.showModal()} aria-haspopup="dialog">
         <SymbolIcon name="place"/><span className="location-name">{place.nameTc}</span><SymbolIcon name="down"/>
@@ -171,7 +191,7 @@ export default function Crossing({ period }: { period: WeatherPeriod }) {
       <button className="glass motion" onClick={toggle} aria-label="動態背景" aria-pressed={moving}>
         <SymbolIcon name={moving ? "pause" : "play"}/>
       </button>
-      {data && <button className="glass" onClick={showSources} aria-haspopup="dialog" aria-label="數據與來源"><SymbolIcon name="information"/></button>}
+      {data && <button className="glass" onClick={show} aria-haspopup="dialog" aria-label="數據與來源"><SymbolIcon name="information"/></button>}
     </header>
 
     <section className="stage" aria-live="polite" aria-busy={state === "loading"}>
@@ -189,10 +209,10 @@ export default function Crossing({ period }: { period: WeatherPeriod }) {
         <button className="signal" onClick={show} aria-label={decision(mode, result) + "，查看原因"} aria-haspopup="dialog">
           <Lamp mode={mode} verdict={result.verdict}/>
         </button>
-        <button className="conditions" onClick={show} aria-label="即時觀測與更新時間">
+        <button className="conditions" onClick={show} aria-label="即時觀測與目前時間">
           {scene.scene !== "neutral" && <SymbolIcon name={icon}/>}
           {temp?.status === "fresh" && temp.value !== null && <strong>{temp.value}°</strong>}
-          {time && <time dateTime={time}>{formatHktTime(time)}</time>}
+          <DeviceClock/>
         </button>
         {!!(active.length || unavailable || partial) &&
           <button className="notice" onClick={show}>

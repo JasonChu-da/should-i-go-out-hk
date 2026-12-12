@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { crc32, deflateRawSync } from "node:zlib";
 
 import {
@@ -562,6 +563,19 @@ describe("fetchRainfallNowcast", () => {
         message: RAINFALL_NOWCAST_ERROR_MESSAGES["too-large"],
       },
     });
+  });
+
+  it("逐行解碼保留 BOM、CRLF 及沒有換行的最後一列", async () => {
+    const fixture = readFileSync(
+      new URL("./fixtures/gridded-rainfall-nowcast-live-sanitized.csv", import.meta.url),
+      "utf8",
+    );
+    const csv = "\uFEFF" + fixture.trim().replace(/\r?\n/g, "\r\n");
+    const result = await fetchRainfallNowcast({
+      fetchImpl: async () => zipResponse(zipCsv(csv)),
+      ttlMs: 0,
+    });
+    expect(result.ok).toBe(true);
   });
 
   it("解壓後未超限時仍拒絕超過 100,000 筆資料列", async () => {

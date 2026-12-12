@@ -272,7 +272,7 @@ async function extractCsvFromZip(
       throw new InvalidRainfallNowcastDataError();
     }
 
-    const chunks: Buffer[] = [];
+    const csvBytes = Buffer.alloc(entry.uncompressedSize);
     let bytesRead = 0;
     const stream = await zipFile.openReadStreamPromise(entry);
     for await (const chunk of stream) {
@@ -282,11 +282,11 @@ async function extractCsvFromZip(
         stream.destroy();
         throw new RainfallNowcastTooLargeError();
       }
-      chunks.push(bytes);
+      if (bytesRead > csvBytes.length) throw new InvalidRainfallNowcastDataError();
+      csvBytes.set(bytes, bytesRead - bytes.byteLength);
     }
-    const csvBytes = Buffer.concat(chunks, bytesRead);
     if (
-      csvBytes.byteLength !== entry.uncompressedSize ||
+      bytesRead !== entry.uncompressedSize ||
       crc32(csvBytes) !== entry.crc32
     ) {
       throw new InvalidRainfallNowcastDataError();
@@ -395,18 +395,21 @@ async function requestRainfallNowcast(
       throw error;
     }
 
-    let csv: string;
-    try {
-      csv = new TextDecoder("utf-8", { fatal: true }).decode(csvBytes);
-    } catch {
-      throw new InvalidRainfallNowcastDataError();
-    }
+    // LF cannot occur inside a multibyte UTF-8 character. Decode one row at a time.
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const parser = new RainfallNowcastCsvParser();
-    for (const line of csv.split("\n")) {
-      parser.pushLine(line);
-      if (parser.hasFatalError || parser.dataRowCount > MAX_DATA_ROWS) {
-        break;
+    for (let start = 0; start < csvBytes.length; ) {
+      const newline = csvBytes.indexOf(10, start);
+      const end = newline === -1 ? csvBytes.length : newline;
+      let line: string;
+      try {
+        line = decoder.decode(csvBytes.subarray(start, end));
+      } catch {
+        throw new InvalidRainfallNowcastDataError();
       }
+      parser.pushLine(line);
+      if (parser.hasFatalError || parser.dataRowCount > MAX_DATA_ROWS) break;
+      start = end + 1;
     }
     if (parser.dataRowCount > MAX_DATA_ROWS) return failure("too-large");
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AppIcon } from "@/components/AppIcon";
+import { SymbolIcon } from "@/components/crossing/Symbol";
 
 export const IOS_INSTALL_HINT_STORAGE_KEY =
   "pwa-ios-install-hint-dismissed:v1";
@@ -100,11 +100,10 @@ export function PwaClient() {
   return (
     <aside className="ios-install-hint" aria-label="在 iPhone 安裝應用程式">
       <p>
-        <strong>加入主畫面</strong>
-        <span>在 Safari 點「分享」，再選「加入主畫面」。</span>
+        Safari 分享 → 加入主畫面
       </p>
       <button type="button" aria-label="關閉加入主畫面提示" onClick={dismiss}>
-        <AppIcon name="close" />
+        <SymbolIcon name="close" />
       </button>
     </aside>
   );

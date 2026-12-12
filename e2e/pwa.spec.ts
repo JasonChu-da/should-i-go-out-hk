@@ -130,7 +130,7 @@ async function mockOutlookApi(context: BrowserContext): Promise<void> {
 async function openReadyHomepage(page: Page): Promise<void> {
   await page.goto("/");
   await expect(page.locator('main[data-outlook-state="ready"]')).toBeVisible();
-  await expect(page.getByRole("progressbar")).toHaveCount(1);
+  await expect(page.locator(".signal")).toHaveCount(1);
 }
 
 async function waitForController(page: Page): Promise<void> {
@@ -145,13 +145,13 @@ async function expectNoDerivedWeather(page: Page): Promise<void> {
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await expect(
     page.locator(
-      ".decision-layout, .rainfall-feature, .metric-summary-card, #result-title",
+      ".signal, .timeline, .readings, .kit",
     ),
   ).toHaveCount(0);
   await expect(page.locator('main[data-scene="neutral"]')).toBeVisible();
   await expect(
     page.locator(
-      '.weather-background-layer:not([data-scene="neutral"])',
+      ".waterfront .showers",
     ),
   ).toHaveCount(0);
 }
@@ -322,7 +322,7 @@ test("加入主畫面提示只會在未安裝的 iPhone Safari 顯示一次", as
     'aside.ios-install-hint[aria-label="在 iPhone 安裝應用程式"]',
   );
   await expect(hint).toContainText(
-    "在 Safari 點「分享」，再選「加入主畫面」。",
+    "Safari 分享 → 加入主畫面",
   );
   const hintMetrics = await hint.evaluate((element) => {
     const closeButton = element.querySelector("button")?.getBoundingClientRect();
@@ -378,11 +378,7 @@ test("localStorage 被封鎖時仍可在本頁關閉動態背景", async ({ page
   await toggle.click();
 
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-weather-motion",
-    "off",
-  );
-  await expect(page.locator(".weather-scene")).toHaveAttribute(
+  await expect(page.locator(".waterfront")).toHaveAttribute(
     "data-motion",
     "off",
   );
@@ -412,7 +408,7 @@ test("service worker headers、控制狀態及 Cache Storage allowlist 正確", 
     "/manifest.webmanifest",
     "/sw.js",
     "/api/outlook?location=invalid",
-    "/weather/scenes/day/clear-mobile.webp",
+    "/icons/crossing-192.png",
   ]) {
     const response = await request.get(path);
     expect(
@@ -558,13 +554,13 @@ test("已載入頁面區分離線與服務不可用，並只在真實成功後�
 }) => {
   await openReadyHomepage(page);
   await waitForController(page);
-  await expect(page.locator(".rainfall-feature")).toHaveCount(1);
-  await expect(page.locator(".metric-summary-card")).toHaveCount(3);
+  await expect(page.locator(".timeline")).toHaveCount(1);
+  await expect(page.locator(".readings dt")).toHaveCount(4);
 
   await context.setOffline(true);
   await expect(page.locator('main[data-outlook-state="offline"]')).toBeVisible();
-  await expect(page.getByRole("heading", { name: "無法取得即時天氣" })).toBeVisible();
-  await expect(page.getByText(/最新官方資料時間：/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "連線中斷" })).toBeVisible();
+  await expect(page.getByText(/上次發布/)).toBeVisible();
   await expectNoDerivedWeather(page);
 
   const requestsBeforeReconnect = apiRequests.length;
@@ -578,7 +574,7 @@ test("已載入頁面區分離線與服務不可用，並只在真實成功後�
     page.locator('main[data-outlook-state="unavailable"]'),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "暫時無法取得天氣資料" }),
+    page.getByRole("heading", { name: "未能取得觀測" }),
   ).toBeVisible();
   await expectNoDerivedWeather(page);
 
@@ -592,7 +588,7 @@ test("已載入頁面區分離線與服務不可用，並只在真實成功後�
   apiMode = { type: "payload" };
   await page.getByRole("button", { name: /重新載入資料|重新嘗試/ }).click();
   await expect(page.locator('main[data-outlook-state="ready"]')).toBeVisible();
-  await expect(page.getByRole("progressbar")).toHaveCount(1);
+  await expect(page.locator(".signal")).toHaveCount(1);
 });
 
 test("離線事件會失效化未完成請求，延遲回應不能恢復舊畫面", async ({
@@ -719,7 +715,7 @@ test("較舊的延遲請求不會覆蓋較新的地區結果", async ({
   });
   await expect(page.locator('main[data-outlook-state="ready"]')).toBeVisible();
   await expect(page.locator(".location-name")).toHaveText("中西區");
-  await expect(page.getByRole("progressbar")).toHaveAttribute(
+  await expect(page.locator('[role="progressbar"]')).toHaveAttribute(
     "aria-valuenow",
     "4",
   );
@@ -728,7 +724,7 @@ test("較舊的延遲請求不會覆蓋較新的地區結果", async ({
   await oldFinished;
   await expect(page.locator('main[data-outlook-state="ready"]')).toBeVisible();
   await expect(page.locator(".location-name")).toHaveText("中西區");
-  await expect(page.getByRole("progressbar")).toHaveAttribute(
+  await expect(page.locator('[role="progressbar"]')).toHaveAttribute(
     "aria-valuenow",
     "4",
   );
@@ -848,7 +844,7 @@ test("同一 /sw.js URL 的新版會 waiting，全部舊分頁關閉後才 activ
   await expect(
     updatedPage.locator('main[data-outlook-state="ready"]'),
   ).toBeVisible();
-  await expect(updatedPage.getByRole("progressbar")).toHaveCount(1);
+  await expect(updatedPage.locator(".signal")).toHaveCount(1);
   await waitForController(updatedPage);
 
   const activeCacheNames = await managedCacheNames(updatedPage);

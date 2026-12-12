@@ -71,12 +71,13 @@ export function RainCanvas({ enabled, intensity }: RainCanvasProps) {
     const resize = () => {
       width = Math.max(1, window.innerWidth);
       height = Math.max(1, window.innerHeight);
-      const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.75);
-      canvas.width = Math.floor(width * pixelRatio);
-      canvas.height = Math.floor(height * pixelRatio);
+      // Rain is a soft background layer. Keep its buffer independent of screen density.
+      const pixelRatio = width < 640 ? 0.55 : 0.75;
+      canvas.width = Math.max(1, Math.floor(width * pixelRatio));
+      canvas.height = Math.max(1, Math.floor(height * pixelRatio));
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
-      context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+      context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
 
       const baseCount =
         width < 640 ? MOBILE_COUNTS[intensity] : DESKTOP_COUNTS[intensity];
@@ -149,7 +150,7 @@ export function RainCanvas({ enabled, intensity }: RainCanvasProps) {
       if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
       window.removeEventListener("resize", handleResize);
       document.removeEventListener("visibilitychange", handleVisibility);
-      context.clearRect(0, 0, width, height);
+      canvas.width = canvas.height = 0;
     };
   }, [enabled, intensity]);
 

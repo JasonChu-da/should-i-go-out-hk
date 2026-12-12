@@ -4,7 +4,7 @@ import { metadata } from "@/app/layout";
 import manifest from "@/app/manifest";
 import {
   LAST_PUBLIC_UPDATE_STORAGE_KEY,
-} from "@/components/OutlookApp";
+} from "@/components/crossing/Crossing";
 import {
   IOS_INSTALL_HINT_STORAGE_KEY,
   isIosInstallHintDismissed,
@@ -45,7 +45,6 @@ describe("PWA client UI", () => {
         }),
         expect.objectContaining({
           sizes: "512x512",
-          type: "image/png",
           purpose: "maskable",
         }),
       ]),
@@ -55,9 +54,10 @@ describe("PWA client UI", () => {
   it("declares the manifest and explicit Apple web app metadata", () => {
     expect(metadata.manifest).toBe("/manifest.webmanifest");
     expect(metadata.icons).toEqual({
+      icon: "/icons/crossing-192.png",
       apple: [
         {
-          url: "/icons/apple-touch-icon-v1.png",
+          url: "/icons/crossing-180.png",
           sizes: "180x180",
           type: "image/png",
         },

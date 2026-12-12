@@ -3,16 +3,15 @@
 // HARD RULE: Increment CACHE_VERSION whenever this file, /offline.html, or
 // CORE_ASSETS changes. An installing worker must never write to an active
 // worker's cache.
-const CACHE_VERSION = "2026-07-30-2";
+const CACHE_VERSION = "2026-12-12-1";
 const CACHE_PREFIX = "go-out-";
 const CORE_CACHE = `${CACHE_PREFIX}core-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `${CACHE_PREFIX}runtime-${CACHE_VERSION}`;
 const RUNTIME_MAX_ENTRIES = 60;
 const CORE_ICON_PATHS = new Set([
-  "/icons/pwa-192-v1.png",
-  "/icons/pwa-512-v1.png",
-  "/icons/pwa-maskable-512-v1.png",
-  "/icons/apple-touch-icon-v1.png",
+  "/icons/crossing-192.png",
+  "/icons/crossing-512.png",
+  "/icons/crossing-180.png",
 ]);
 const CORE_ASSETS = ["/offline.html", ...CORE_ICON_PATHS];
 

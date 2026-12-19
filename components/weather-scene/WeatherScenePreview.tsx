@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   MotionToggle,
   useMotionPreference,
@@ -76,7 +76,10 @@ const PREVIEW_SCENES: readonly PreviewScene[] = [
   },
 ];
 
+const subscribe = () => () => {};
+
 export function WeatherScenePreview() {
+  const interactive = useSyncExternalStore(subscribe, () => true, () => false);
   const [sceneName, setSceneName] = useState("clear-day");
   const [motionEnabled, setMotionEnabled] = useMotionPreference();
   const systemReducedMotion = usePrefersReducedMotion();
@@ -124,6 +127,7 @@ export function WeatherScenePreview() {
               <button
                 type="button"
                 key={item.id}
+                disabled={!interactive}
                 aria-pressed={sceneName === item.id}
                 onClick={() => setSceneName(item.id)}
               >

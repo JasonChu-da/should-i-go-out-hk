@@ -96,17 +96,8 @@ async function expectBackgroundSource(page: Page, path: string): Promise<void> {
 
 async function selectPreviewScene(page: Page, id: string): Promise<void> {
   const button = page.getByRole("button").filter({ hasText: id });
-  await expect
-    .poll(
-      async () => {
-        if ((await button.getAttribute("aria-pressed")) !== "true") {
-          await button.click();
-        }
-        return button.getAttribute("aria-pressed");
-      },
-      { timeout: 5_000 },
-    )
-    .toBe("true");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-pressed", "true");
 }
 
 function withFutureRain(payload: OutlookPayload): OutlookPayload {
